@@ -28,3 +28,6 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+- Keep parcel validation and CSV serialization in the shared browser-safe parcel module so the preview and server use the same field contract.
+- Convert image batches to PDFs in the browser and call Gemini only inside a server function so photos are prepared offline and the workspace credential stays private.

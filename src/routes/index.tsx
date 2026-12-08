@@ -1,23 +1,129 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute } from '@tanstack/react-router';
+import { useServerFn } from '@tanstack/react-start';
+import { useRef, useState } from 'react';
+import { ArrowDownToLine, ArrowLeft, Check, CheckCheck, ChevronDown, Camera, FileText, ImagePlus, LoaderCircle, Package, Plus, ShieldCheck, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { extractParcels } from '@/lib/extract.functions';
+import { buildCsv, parcelHeaders, parcelKeys, type Parcel } from '@/lib/parcels';
 
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
-export const Route = createFileRoute("/")({
+export const Route = createFileRoute('/')({
+  head: () => ({ meta: [
+    { title: 'مرسوله | تبدیل PDF به CSV با Gemini' },
+    { name: 'description', content: 'استخراج اطلاعات مرسوله‌های پستی از PDF و عکس و دریافت فایل CSV با ارقام انگلیسی.' },
+    { property: 'og:title', content: 'مرسوله | PDF به CSV' },
+    { property: 'og:description', content: 'اطلاعات مرسوله‌های پستی را از PDF و عکس به CSV تبدیل کنید.' },
+    { property: 'og:type', content: 'website' }, { name: 'twitter:card', content: 'summary_large_image' },
+  ] }),
   component: Index,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
+function download(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = filename; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+const asDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('خواندن فایل ناموفق بود.'));
+  reader.onerror = () => reject(new Error('خواندن فایل ناموفق بود.'));
+  reader.readAsDataURL(file);
+});
+
 function Index() {
-  return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
-  );
+  const [files, setFiles] = useState<File[]>([]);
+  const [rows, setRows] = useState<Parcel[]>([]);
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const [error, setError] = useState('');
+  const [consent, setConsent] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [prepared, setPrepared] = useState<File[]>([]);
+  const pdfInput = useRef<HTMLInputElement>(null);
+  const photoInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
+  const extract = useServerFn(extractParcels);
+  const photoCount = files.filter(file => file.type.startsWith('image/')).length;
+  const pdfCount = files.length - photoCount;
+  const addFiles = (incoming: File[]) => {
+    const supported = incoming.filter(file => file.type === 'application/pdf' || file.type === 'image/jpeg' || file.type === 'image/png' || file.type === 'image/webp');
+    setError(supported.length !== incoming.length ? 'فقط PDF و عکس‌های JPEG، PNG و WebP پذیرفته می‌شوند.' : '');
+    setFiles(current => [...current, ...supported]); setDone(false); setRows([]); setPrepared([]);
+  };
+  async function process() {
+    if (!files.length || !consent || busy) return;
+    setBusy(true); setError(''); setDone(false); setRows([]);
+    const collected: Parcel[] = [];
+    try {
+      setStatus('در حال آماده‌سازی فایل‌ها…');
+      const images = files.filter(file => file.type.startsWith('image/'));
+      const pdfs = files.filter(file => file.type === 'application/pdf');
+      if (images.length) {
+        setStatus('در حال تبدیل عکس‌ها به PDF روی دستگاه شما…');
+        const { imagesToPdfs } = await import('@/lib/images-to-pdf');
+        const converted = await imagesToPdfs(images);
+        setPrepared(converted); pdfs.push(...converted);
+      }
+      for (const [index, pdf] of pdfs.entries()) {
+        if (pdf.size > 10 * 1024 * 1024) throw new Error('حجم هر PDF باید کمتر از ۱۰ مگابایت باشد؛ فایل را کوچک‌تر کنید.');
+        setStatus(`Gemini در حال بررسی فایل ${index + 1} از ${pdfs.length}…`);
+        const result = await extract({ data: { name: pdf.name, pdf: await asDataUrl(pdf) } });
+        if (result.error) throw new Error(result.error);
+        collected.push(...result.rows); setRows([...collected]);
+      }
+      setDone(true); setStatus('استخراج کامل شد');
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'ارسال انجام نشد؛ دوباره امتحان کنید.'); }
+    finally { setBusy(false); }
+  }
+  return <div dir="rtl" className="app-shell">
+    <header className="app-header">
+      <a href="/" className="brand"><span className="brand-mark"><Package strokeWidth={1.8} /></span><span>مرسوله<span className="brand-caption">PDF به CSV</span></span></a>
+      <div className="header-end"><span className="prototype-badge">نسخهٔ آزمایشی</span><span className="header-divider"/><span className="gemini-label"><Sparkles size={15}/> Gemini</span></div>
+    </header>
+    <main className="workspace">
+      <section className="intro">
+        <div className="eyebrow"><span className="status-dot"/> از سند تا اطلاعات مرتب</div>
+        <h1>مرسوله‌ها، <span>بدون تایپ دوباره.</span></h1>
+        <p>فایل مرسوله‌های شما، آمادهٔ تبدیل به یک CSV مرتب.</p>
+      </section>
+      <div className="workflow-steps" aria-label="مراحل پردازش">
+        <div className="step current"><span>{files.length ? <Check size={14}/> : '۱'}</span>انتخاب فایل</div><div className="step-line"/>
+        <div className={`step ${busy || done ? 'current' : ''}`}><span>{done ? <Check size={14}/> : '۲'}</span>استخراج با Gemini</div><div className="step-line"/>
+        <div className={`step ${done ? 'current' : ''}`}><span>۳</span>دریافت CSV</div>
+      </div>
+      <div className="workspace-grid">
+        <section className="upload-section">
+          <div className="section-heading"><h2><span className="section-number">01</span> فایل‌های ورودی</h2><span>PDF یا عکس</span></div>
+          <div className={`upload-zone ${dragging ? 'dragging' : ''}`} onDragOver={event => { event.preventDefault(); if (!busy) setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={event => { event.preventDefault(); setDragging(false); if (!busy) addFiles(Array.from(event.dataTransfer.files)); }}>
+            <div className="document-art" aria-hidden="true"><div className="back-document"/><div className="front-document"><FileText size={27} strokeWidth={1.4}/><span className="document-rule"/><span className="document-rule short"/><span className="pdf-stamp">PDF</span></div><span className="upload-art-icon"><Upload size={20}/></span></div>
+            <h3>فایل PDF را انتخاب کنید</h3><p>یا فایل‌ها را اینجا رها کنید</p>
+            <Button size="lg" onClick={() => pdfInput.current?.click()} disabled={busy}><Plus/> انتخاب PDF</Button>
+            <span className="upload-limit">حداکثر ۱۰ مگابایت برای هر PDF</span>
+          </div>
+          <div className="photo-actions"><Button variant="outline" onClick={() => photoInput.current?.click()} disabled={busy}><ImagePlus/> انتخاب از گالری</Button><Button variant="outline" onClick={() => cameraInput.current?.click()} disabled={busy}><Camera/> گرفتن عکس</Button></div>
+          <input ref={pdfInput} type="file" accept="application/pdf" multiple hidden onChange={event => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }}/>
+          <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={event => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }}/>
+          <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={event => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }}/>
+          <p className="photo-note"><ImagePlus size={14}/> هر ۲۵ عکس، یک PDF · تبدیل روی دستگاه شما</p>
+          {files.length > 0 && <div className="file-list"><div className="file-list-heading"><span>{files.length.toLocaleString('fa-IR')} فایل انتخاب‌شده</span><Button variant="ghost" size="sm" disabled={busy} onClick={() => { setFiles([]); setRows([]); setDone(false); setPrepared([]); }}><Trash2 size={14}/> پاک‌کردن</Button></div>{files.map((file, index) => <div className="file-row" key={`${file.name}-${index}`}><span className="file-type">{file.type.startsWith('image/') ? <ImagePlus size={19}/> : <FileText size={19}/>}</span><div><strong dir="auto">{file.name}</strong><span>{(file.size / 1024 / 1024).toFixed(2)} MB</span></div><Button variant="ghost" size="icon" aria-label={`حذف ${file.name}`} disabled={busy} onClick={() => { setFiles(current => current.filter((_, i) => index !== i)); setDone(false); setRows([]); setPrepared([]); }}><X/></Button></div>)}</div>}
+          <label className="consent"><input type="checkbox" checked={consent} disabled={busy} onChange={event => setConsent(event.target.checked)}/><span>با ارسال فایل‌های انتخاب‌شده به Google Gemini موافقم.</span></label>
+          <Button className="process-button" size="lg" disabled={busy || !files.length || !consent} onClick={process}>{busy ? <LoaderCircle className="spin"/> : <Sparkles/>}{busy ? 'در حال استخراج…' : 'استخراج و ساخت CSV'}{!busy && <ArrowLeft className="button-arrow"/>}</Button>
+          {busy && <div className="processing-status" role="status"><span className="status-dot"/>{status}</div>}
+          {error && <div className="error-message" role="alert">{error}{rows.length > 0 && <span>اطلاعات فایل‌های قبلی در بخش خروجی موجود است.</span>}</div>}
+          <p className="privacy-note"><ShieldCheck size={15}/> فایل‌ها در این برنامه ذخیره نمی‌شوند.</p>
+        </section>
+        <aside className="output-section">
+          <div className="section-heading"><h2><span className="section-number">02</span> خروجی شما</h2><span className="csv-badge">CSV</span></div>
+          <div className="output-preview"><div className="preview-top"><span className="preview-icon"><FileText size={19}/></span><div><strong>اطلاعات مرسوله‌ها</strong><span>۷ ستون · یک ردیف برای هر مرسوله</span></div><CheckCheck size={20} className="text-primary"/></div><div className="field-list">{parcelHeaders.map((header, index) => <div key={header}><span className="field-index">{String(index + 1).padStart(2,'0')}</span><span>{header}</span><Check size={14}/></div>)}</div><div className="preview-bottom"><span>ارقام انگلیسی</span><span>وزن به گرم</span><span>UTF-8</span></div></div>
+          <div className="output-status">{done ? <><span className="success-icon"><Check/></span><h3>{rows.length.toLocaleString('fa-IR')} مرسوله استخراج شد</h3><p>{rows.length ? 'فایل CSV آمادهٔ دریافت است.' : 'در این سند مرسوله‌ای پیدا نشد.'}</p></> : busy ? <><LoaderCircle className="spin output-empty-icon"/><h3>در حال بررسی مرسوله‌ها</h3><p>{status}</p></> : <><ArrowDownToLine className="output-empty-icon"/><h3>هنوز خروجی‌ای ندارید</h3><p>منتظر فایل‌های شما هستیم</p></>}</div>
+          <Button variant={rows.length || done ? 'default' : 'secondary'} size="lg" className="download-button" disabled={busy || (!done && !rows.length)} onClick={() => download(new Blob([buildCsv(rows)], { type: 'text/csv;charset=utf-8' }), `parcels-${new Date().toISOString().slice(0,10)}.csv`)}><ArrowDownToLine/> دریافت فایل CSV</Button>
+          <p className="review-note">اطلاعات استخراج‌شده را پیش از استفاده بررسی کنید.</p>
+          {prepared.length > 0 && <details className="prepared-files"><summary>PDF عکس‌ها <ChevronDown size={14}/></summary>{prepared.map(file => <Button variant="link" key={file.name} onClick={() => download(file, file.name)}><ArrowDownToLine/>{file.name}</Button>)}</details>}
+        </aside>
+      </div>
+      {rows.length > 0 && <section className="results"><div className="section-heading"><h2>پیش‌نمایش اطلاعات</h2><span>{rows.length.toLocaleString('fa-IR')} ردیف{!done ? ' · خروجی جزئی' : ''}</span></div><div className="table-scroll"><table><thead><tr>{parcelHeaders.map(header => <th key={header}>{header}</th>)}</tr></thead><tbody>{rows.map((row,index) => <tr key={index}>{parcelKeys.map(key => <td key={key} dir="auto">{row[key] || '—'}</td>)}</tr>)}</tbody></table></div></section>}
+      <footer className="app-footer"><span><Package size={14}/> مرسوله <span className="footer-dot">·</span> ساده، مرتب، آمادهٔ ارسال</span><span>با قدرت Gemini <Sparkles size={13}/></span></footer>
+    </main>
+  </div>;
 }
