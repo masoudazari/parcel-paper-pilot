@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCsv, imageBatches, normalizeDigits, parseParcels } from '../lib/parcels';
+import { buildCsv, normalizeDigits, parseParcels } from '../lib/parcels';
 
 describe('Parcel export rules', () => {
   it('converts Persian and Arabic digits to English', () => expect(normalizeDigits('۰۹۱۲٣٤٥٦٧٨٩')).toBe('09123456789'));
@@ -9,8 +9,8 @@ describe('Parcel export rules', () => {
     expect(rows[0]?.postal_code).toBe('0123456789');
     expect(buildCsv(rows)).toContain('"500"');
   });
-  it('groups photos into PDFs of at most 25 photos', () => {
-    expect(imageBatches(Array.from({length: 51}, (_, index) => index)).map(batch => batch.length)).toEqual([25, 25, 1]);
+  it('omits completely empty extracted rows', () => {
+    expect(parseParcels(JSON.stringify([{ recipient_name: '', recipient_phone: '', destination_city: '', weight_grams: '', size: '', full_address: '', postal_code: '' }]))).toEqual([]);
   });
   it('exports exactly the seven requested fields and escapes addresses', () => {
     const row = { recipient_name: 'علی', recipient_phone: '09123456789', destination_city: 'تهران', weight_grams: '500', size: '', full_address: 'پلاک "۱۲", واحد ۲', postal_code: '0123456789' };

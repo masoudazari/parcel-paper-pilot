@@ -30,4 +30,6 @@ use the editor.
 <!-- LOVABLE:END -->
 
 - Keep parcel validation and CSV serialization in the shared browser-safe parcel module so the preview and server use the same field contract.
-- Convert image batches to PDFs in the browser and call Gemini only inside a server function so photos are prepared offline and the workspace credential stays private.
+- Prepare images and PDFs only through the browser-safe prepare-inputs module, measuring serialized PDFs and preserving contiguous source order; this keeps offline preparation consistent and avoids mixed-input reordering.
+- Call Gemini only inside the extraction server function with strict PDF-or-text input validation and the shared parcel output contract, so the prompt and workspace credential remain private.
+- Send prepared parts through the sequential process-inputs pipeline and expose final CSV only after every part succeeds, so failed parts cannot produce a misleading partial download.
