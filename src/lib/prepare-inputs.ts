@@ -1,6 +1,6 @@
 import { PDFDocument } from 'pdf-lib';
-import { LIMIT, SAFE, MAX_IMAGES, MAX_PDF_INPUT } from './input-contract';
-export { LIMIT, SAFE, MAX_IMAGES, MAX_PDF_INPUT, MAX_TEXT_CHARS, checkText } from './input-contract';
+import { LIMIT, SAFE } from './input-contract';
+export { LIMIT, SAFE, MAX_TEXT_CHARS, checkText } from './input-contract';
 
 type Status = (message: string) => void;
 type CompressedImage = { bytes: Uint8Array; width: number; height: number };
@@ -138,9 +138,6 @@ async function splitPdf(file: File, status: Status): Promise<File[]> {
 }
 
 export async function preparePdfs(files: File[], status: Status, options: { preserveDetails?: boolean } = {}): Promise<File[]> {
-  const oversized = files.find(file => file.type === 'application/pdf' && file.size > MAX_PDF_INPUT);
-  if (oversized) throw new Error(`حجم «${oversized.name}» بیشتر از سقف مجاز ۷۰ مگابایت است.`);
-  if (files.filter(file => file.type.startsWith('image/')).length > MAX_IMAGES) throw new Error('حداکثر ۵۰ عکس در هر نوبت.');
   const result: File[] = [];
   let imageRun: File[] = [];
   let group = 0;

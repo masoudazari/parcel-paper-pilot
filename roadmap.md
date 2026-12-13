@@ -1,5 +1,5 @@
-# اصلاح ورودی‌های PDF به CSV
-- [x] آماده‌سازی حجمی PDF و عکس روی دستگاه با حفظ ترتیب
-- [x] ورودی متن و اعتبارسنجی مشترک با سرور؛ حفظ پرامپت
-- [x] ارسال ترتیبی و جلوگیری از دانلود خروجی ناقص
-- [x] ۳۱ آزمون خودکار، بررسی واقعی متن و عکس، ۵۰ عکس و ورودی ترکیبی در مرورگر؛ گزارش همراه محدودیت نمونه‌های دست‌نویس ارائه شد
+# Files, supplementary notes, and carton sizes
+- [ ] Combine files with one final supplementary-notes call and visible ignored/out-of-range warnings.
+- [ ] Remove overall photo/PDF caps while preserving compression and per-part splitting.
+- [ ] Enforce carton sizes and flag missing sizes in the Persian RTL UI.
+- [ ] Extend tests, verify the combined flow in the browser, and save changes.

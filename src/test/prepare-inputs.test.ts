@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { preparePdfs } from '../lib/prepare-inputs';
-import { LIMIT, SAFE, MAX_PDF_INPUT, checkText, selectInput, extractionInputSchema } from '../lib/input-contract';
+import { LIMIT, SAFE, checkText, selectInput, extractionInputSchema } from '../lib/input-contract';
 
 async function fixture(pages: number, bytesPerPage = 0) {
   const doc = await PDFDocument.create();
@@ -27,6 +27,7 @@ async function pageOrder(files: File[]) {
   }
   return widths;
 }
+afterEach(() => vi.unstubAllGlobals());
 describe('PDF preparation limits and order', () => {
   it('leaves a PDF below 10 MiB unchanged', async () => {
     const file = await fixture(3);
@@ -42,18 +43,12 @@ describe('PDF preparation limits and order', () => {
     expect(files.every(part => part.size <= SAFE)).toBe(true);
     expect(await pageOrder(files)).toEqual(Array.from({ length: 35 }, (_, i) => 600 + i));
   }, 60_000);
-  it('prepares a valid PDF near the 70 MiB input ceiling', async () => {
-    const file = await fixture(69, 1024 * 1024);
-    expect(file.size).toBeGreaterThan(69 * 1024 * 1024);
-    expect(file.size).toBeLessThan(MAX_PDF_INPUT);
+  it('splits a valid PDF larger than 70 MiB without an overall cap', async () => {
+    const file = await fixture(75, 1024 * 1024);
+    expect(file.size).toBeGreaterThan(75 * 1024 * 1024);
     const parts = await preparePdfs([file], () => {});
-    expect(await pageOrder(parts)).toEqual(Array.from({ length: 69 }, (_, i) => 600 + i));
+    expect(await pageOrder(parts)).toEqual(Array.from({ length: 75 }, (_, i) => 600 + i));
   }, 60_000);
-  it('rejects an input above 70 MiB before opening it', async () => {
-    const file = new File(['invalid'], 'too-big.pdf', { type: 'application/pdf' });
-    Object.defineProperty(file, 'size', { value: 70 * 1024 * 1024 + 1 });
-    await expect(preparePdfs([file], () => {})).rejects.toThrow('۷۰ مگابایت');
-  });
   it('reports the source name and page for a single page above 10 MiB', async () => {
     const file = await fixture(1, LIMIT + 1024);
     await expect(preparePdfs([file], () => {})).rejects.toThrow('صفحهٔ 1 از «ordered.pdf»');
@@ -61,9 +56,15 @@ describe('PDF preparation limits and order', () => {
   it('rejects corrupt PDFs rather than bypassing validation for small files', async () => {
     await expect(preparePdfs([new File(['not PDF'], 'broken.pdf', { type: 'application/pdf' })], () => {})).rejects.toThrow('خراب یا رمزگذاری‌شده');
   });
-  it('rejects more than 50 images before decoding', async () => {
-    const files = Array.from({ length: 51 }, (_, i) => new File(['x'], `${i}.jpg`, { type: 'image/jpeg' }));
-    await expect(preparePdfs(files, () => {})).rejects.toThrow('۵۰ عکس');
+  it('packs 60 photos below 10 MiB in order without changing compression defaults', async () => {
+    const jpeg = Uint8Array.from(Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAeABQDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigD//2Q==', 'base64'));
+    const qualities: number[] = [];
+    vi.stubGlobal('createImageBitmap', vi.fn(async (file: File) => ({ width: 600 + Number(file.name.split('.')[0]), height: 800, close() {} })));
+    vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => ({ fillRect() {}, drawImage() {} }), toBlob: (callback: (blob: Blob) => void, _mime: string, quality: number) => { qualities.push(quality); callback(new Blob([jpeg])); } }) });
+    const files = Array.from({ length: 60 }, (_, i) => new File([jpeg], `${i}.jpg`, { type: 'image/jpeg' }));
+    const parts = await preparePdfs(files, () => {});
+    expect(await pageOrder(parts)).toEqual(Array.from({ length: 60 }, (_, i) => 600 + i));
+    expect(qualities).toEqual(Array(60).fill(0.72));
   });
   it('keeps multiple PDF inputs in their original order', async () => {
     const first = await fixture(1);
@@ -73,11 +74,8 @@ describe('PDF preparation limits and order', () => {
 });
 describe('Input selection and server contract', () => {
   it('requires a file or text', () => expect(() => selectInput(0, '  ')).toThrow('فایل یا متن وارد کنید'));
-  it('does not guess when both methods are filled', () => expect(() => selectInput(1, 'text')).toThrow('یکی'));
-  it('respects explicit selection without discarding either input', () => {
-    expect(selectInput(1, 'text', 'text')).toBe('text');
-    expect(selectInput(1, 'text', 'files')).toBe('files');
-  });
+  it('processes files when notes are also present', () => expect(selectInput(5, '1 1300 2 1500')).toBe('files'));
+  it('processes text alone', () => expect(selectInput(0, 'text')).toBe('text'));
   it('accepts exactly 100,000 text characters and rejects one more', () => {
     expect(checkText('x'.repeat(100_000))).toHaveLength(100_000);
     expect(() => checkText('x'.repeat(100_001))).toThrow('100,000');

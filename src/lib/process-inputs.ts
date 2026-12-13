@@ -1,5 +1,5 @@
 import { LIMIT, type ExtractionInput } from './input-contract';
-import { parcelSchema, type Parcel } from './parcels';
+import { normalizeParcel, parcelSchema, type Parcel } from './parcels';
 import { z } from 'zod';
 
 type Extract = (input: ExtractionInput) => Promise<{ rows: Parcel[]; error: string | null }>;
@@ -15,7 +15,7 @@ export async function processPdfs(
     try {
       const result = await extract({ name: pdf.name.slice(0, 200), pdf: await encode(pdf) });
       if (result.error) throw new Error(result.error);
-      collected.push(...z.array(parcelSchema).parse(result.rows));
+      collected.push(...z.array(parcelSchema).parse(result.rows).map(normalizeParcel));
     } catch (error) {
       throw new Error(`بخش ${index + 1} از ${pdfs.length} (${pdf.name}) ناموفق بود: ${error instanceof Error ? error.message : 'پاسخ دریافت نشد.'} خروجی نهایی ساخته نشد.`);
     }

@@ -1,9 +1,8 @@
 import { z } from 'zod';
+import { numberedParcelSchema } from './parcels';
 
 export const LIMIT = 10 * 1024 * 1024;
 export const SAFE = Math.floor(LIMIT * 0.95);
-export const MAX_IMAGES = 50;
-export const MAX_PDF_INPUT = 70 * 1024 * 1024;
 export const MAX_TEXT_CHARS = 100_000;
 
 export function checkText(text: string): string {
@@ -13,13 +12,9 @@ export function checkText(text: string): string {
   return trimmed;
 }
 
-export function selectInput(fileCount: number, text: string, choice?: 'files' | 'text'): 'files' | 'text' {
+export function selectInput(fileCount: number, text: string): 'files' | 'text' {
   const hasText = Boolean(text.trim());
   if (!fileCount && !hasText) throw new Error('فایل یا متن وارد کنید');
-  if (fileCount && hasText) {
-    if (choice) return choice;
-    throw new Error('فایل و متن هر دو وارد شده‌اند؛ یکی را برای پردازش انتخاب کنید.');
-  }
   return fileCount ? 'files' : 'text';
 }
 
@@ -38,3 +33,7 @@ export const extractionInputSchema = z.union([
   z.object({ text: z.string().transform(checkText) }).strict(),
 ]);
 export type ExtractionInput = z.infer<typeof extractionInputSchema>;
+export const supplementInputSchema = z.object({
+  rows: z.array(numberedParcelSchema),
+  notes: z.string().transform(checkText),
+}).strict();
