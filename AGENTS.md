@@ -34,3 +34,4 @@ use the editor.
 - Call Gemini only inside the extraction server-function module with strict PDF-or-text extraction and numbered-row supplement contracts, so prompts and workspace credentials remain private.
 - Merge manual notes once after all parts succeed, using global parcel indices and shared parcel validation; this prevents part-local numbering and invalid carton sizes from corrupting the final CSV.
 - Send prepared parts through the sequential process-inputs pipeline and expose final CSV only after every part succeeds, so failed parts cannot produce a misleading partial download.
+- Keep a credential-free root Drizzle configuration pointing to the managed schema placeholder and migration directory, so draft updates can validate and apply migration history even when it is empty.
