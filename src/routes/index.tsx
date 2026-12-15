@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useServerFn } from '@tanstack/react-start';
 import { useRef, useState } from 'react';
-import { ArrowDownToLine, ArrowLeft, Check, CheckCheck, ChevronDown, Camera, FileText, ImagePlus, LoaderCircle, Package, Plus, ShieldCheck, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowLeft, Check, CheckCheck, Camera, FileText, ImagePlus, LoaderCircle, Package, Plus, ShieldCheck, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { extractParcels, extractSupplements } from '@/lib/extract.functions';
@@ -42,7 +42,6 @@ function Index() {
   const [error, setError] = useState('');
   const [consent, setConsent] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [prepared, setPrepared] = useState<File[]>([]);
   const [text, setText] = useState('');
   const [warnings, setWarnings] = useState<string[]>([]);
   const [preserveDetails, setPreserveDetails] = useState(false);
@@ -53,7 +52,7 @@ function Index() {
   const extract = useServerFn(extractParcels);
   const supplement = useServerFn(extractSupplements);
   const missingSizes = rows.filter(row => !row.size).length;
-  const resetOutput = () => { setDone(false); setRows([]); setPrepared([]); setWarnings([]); };
+  const resetOutput = () => { setDone(false); setRows([]); setWarnings([]); };
   const addFiles = (incoming: File[]) => {
     const supported = incoming.filter(file => file.type === 'application/pdf' || file.type === 'image/jpeg' || file.type === 'image/png' || file.type === 'image/webp');
     setError(supported.length !== incoming.length ? 'فقط PDF و عکس‌های JPEG، PNG و WebP پذیرفته می‌شوند.' : '');
@@ -68,7 +67,7 @@ function Index() {
       if (!consent) throw new Error('برای ارسال به Gemini، موافقت خود را اعلام کنید.');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'ورودی را بررسی کنید.'); return; }
     processing.current = true;
-    setBusy(true); setError(''); setDone(false); setRows([]); setPrepared([]); setWarnings([]);
+    setBusy(true); setError(''); setDone(false); setRows([]); setWarnings([]);
     try {
       if (method === 'text') {
         setStatus('در حال پردازش متن…');
@@ -79,7 +78,6 @@ function Index() {
         setStatus('در حال آماده‌سازی فایل‌ها روی دستگاه شما…');
         const { preparePdfs } = await import('@/lib/prepare-inputs');
         const pdfs = await preparePdfs(files, setStatus, { preserveDetails });
-        setPrepared(pdfs);
         let collected = await processPdfs(pdfs, data => extract({ data }), asDataUrl, setStatus);
         if (text.trim()) {
           setStatus('در حال اعمال یادداشت‌های وزن و سایز…');
@@ -147,7 +145,6 @@ function Index() {
           {warnings.length > 0 && <div role="status" className="mb-3 rounded-md bg-warning-soft p-3 text-xs leading-6 text-warning">{warnings.map(warning => <p key={warning}>{warning}</p>)}</div>}
           <Button variant={done ? 'default' : 'secondary'} size="lg" className="download-button" disabled={busy || !done} onClick={() => download(new Blob([buildCsv(rows)], { type: 'text/csv;charset=utf-8' }), `parcels-${new Date().toISOString().slice(0,10)}.csv`)}><ArrowDownToLine/> دریافت فایل CSV</Button>
           <p className="review-note">اطلاعات استخراج‌شده را پیش از استفاده بررسی کنید.</p>
-          {prepared.length > 0 && <details className="prepared-files"><summary>PDFهای آماده‌شده <ChevronDown size={14}/></summary>{prepared.map((file, index) => <Button variant="link" key={`${index}-${file.name}`} onClick={() => download(file, file.name)}><ArrowDownToLine/>{index + 1}. {file.name}</Button>)}</details>}
         </aside>
       </div>
       {rows.length > 0 && <section className="results"><div className="section-heading"><h2>پیش‌نمایش اطلاعات</h2><span>{rows.length.toLocaleString('fa-IR')} ردیف</span></div><div className="table-scroll"><table><thead><tr>{parcelHeaders.map(header => <th key={header}>{header}</th>)}</tr></thead><tbody>{rows.map((row,index) => <tr key={index}>{parcelKeys.map(key => <td key={key} dir="auto" className={key === 'size' && !row.size ? 'bg-warning-soft text-warning' : undefined} title={key === 'size' && !row.size ? 'سایز معتبر ثبت نشده' : undefined}>{row[key] || '—'}</td>)}</tr>)}</tbody></table></div></section>}
