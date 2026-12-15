@@ -9,48 +9,11 @@ function pdfFile(bytes: Uint8Array, name: string) {
   return new File([new Uint8Array(bytes).buffer], name, { type: 'application/pdf' });
 }
 
-async function shrinkImage(file: File, quality = 0.72, maxSide = 1800): Promise<CompressedImage> {
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    throw new Error(`فرمت عکس «${file.name}» پشتیبانی نمی‌شود؛ HEIC را به JPG تبدیل کنید.`);
-  }
-  let image: ImageBitmap | HTMLImageElement;
-  let objectUrl: string | undefined;
-  try {
-    if (typeof createImageBitmap === 'function') {
-      try { image = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
-      catch { image = await createImageBitmap(file); }
-    } else {
-      objectUrl = URL.createObjectURL(file);
-      const element = new Image();
-      element.src = objectUrl;
-      await element.decode();
-      image = element;
-    }
-  } catch {
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-    throw new Error(`عکس «${file.name}» خوانده نشد؛ فایل معتبر JPG، PNG یا WebP انتخاب کنید.`);
-  }
-  const canvas = document.createElement('canvas');
-  try {
-    const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
-    canvas.width = Math.max(1, Math.round(image.width * scale));
-    canvas.height = Math.max(1, Math.round(image.height * scale));
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('کوچک‌کردن عکس در این مرورگر پشتیبانی نمی‌شود.');
-    // Document pixels use a white paper background, independent of the UI theme.
-    context.fillStyle = 'white';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(
-      result => result ? resolve(result) : reject(new Error('تبدیل عکس ناموفق بود.')),
-      'image/jpeg', quality,
-    ));
-    return { bytes: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height };
-  } finally {
-    if ('close' in image) image.close();
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-    canvas.width = canvas.height = 0;
-  }
+async function readJpeg(file: File): Promise<CompressedImage> {
+  if (file.type !== 'image/jpeg') throw new Error(`عکس «${file.name}» باید JPEG فشرده‌شده باشد.`);
+  const bitmap = await createImageBitmap(file);
+  try { return { bytes: new Uint8Array(await file.arrayBuffer()), width: bitmap.width, height: bitmap.height }; }
+  finally { bitmap.close(); }
 }
 
 async function addImage(doc: PDFDocument, image: CompressedImage) {
@@ -58,50 +21,29 @@ async function addImage(doc: PDFDocument, image: CompressedImage) {
   doc.addPage([image.width, image.height]).drawImage(embedded, { x: 0, y: 0, width: image.width, height: image.height });
 }
 
-async function imagePdf(image: CompressedImage) {
-  const doc = await PDFDocument.create();
-  await addImage(doc, image);
-  return { doc, bytes: await doc.save() };
-}
-
-async function prepareImages(images: File[], status: Status, namePrefix: string, preserveDetails: boolean): Promise<File[]> {
+const PAGE_OVERHEAD = 4 * 1024;
+async function prepareImages(images: File[], status: Status, namePrefix: string): Promise<File[]> {
   const result: File[] = [];
-  let current = await PDFDocument.create();
-  let currentBytes: Uint8Array | undefined;
-  const flush = () => {
-    if (currentBytes) result.push(pdfFile(currentBytes, `${namePrefix}-${result.length + 1}.pdf`));
-    currentBytes = undefined;
+  let group: CompressedImage[] = [];
+  let size = 0;
+  const flush = async () => {
+    if (!group.length) return;
+    const doc = await PDFDocument.create();
+    for (const image of group) await addImage(doc, image);
+    const bytes = await doc.save();
+    if (bytes.byteLength > LIMIT) throw new Error('یکی از PDFهای ساخته‌شده بیش از ۱۰ مگابایت شد؛ «حفظ جزئیات» را خاموش کنید.');
+    result.push(pdfFile(bytes, `${namePrefix}-${result.length + 1}.pdf`));
+    group = []; size = 0;
   };
   for (const [index, file] of images.entries()) {
-    status(`در حال کوچک‌کردن عکس ${index + 1} از ${images.length}…`);
-    const side = preserveDetails ? 3000 : 1800;
-    let compressed = await shrinkImage(file, 0.72, side);
-    let single = await imagePdf(compressed);
-    // Only an oversized single image warrants reducing quality; never degrade a batch to fit.
-    for (const quality of [0.65, 0.55]) {
-      if (single.bytes.byteLength <= LIMIT || preserveDetails) break;
-      compressed = await shrinkImage(file, quality, side);
-      single = await imagePdf(compressed);
-    }
-    if (single.bytes.byteLength > LIMIT) throw new Error(`عکس «${file.name}» به‌تنهایی بیش از ۱۰ مگابایت است؛ با حفظ خوانایی کوچک‌ترش کنید.`);
-    if (single.bytes.byteLength > SAFE) {
-      flush();
-      result.push(pdfFile(single.bytes, `${namePrefix}-${result.length + 1}.pdf`));
-      current = await PDFDocument.create();
-      status(`عکس «${file.name}» برای حفظ خوانایی در PDF جداگانه قرار گرفت.`);
-      continue;
-    }
-    if (!currentBytes) { current = single.doc; currentBytes = single.bytes; continue; }
-    // Measure the serialized candidate, not the sum of JPEG sizes.
-    const candidate = await PDFDocument.create();
-    const pages = await candidate.copyPages(current, current.getPageIndices());
-    pages.forEach(page => candidate.addPage(page));
-    await addImage(candidate, compressed);
-    const bytes = await candidate.save();
-    if (bytes.byteLength <= SAFE) { current = candidate; currentBytes = bytes; }
-    else { flush(); current = single.doc; currentBytes = single.bytes; }
+    status(`در حال چیدن عکس ${index + 1} از ${images.length} در PDF…`);
+    const image = await readJpeg(file);
+    const cost = image.bytes.byteLength + PAGE_OVERHEAD;
+    if (cost > LIMIT) throw new Error(`عکس «${file.name}» به‌تنهایی بیش از ۱۰ مگابایت است.`);
+    if (group.length && size + cost > SAFE) await flush();
+    group.push(image); size += cost;
   }
-  flush();
+  await flush();
   return result;
 }
 
@@ -143,7 +85,7 @@ export async function preparePdfs(files: File[], status: Status, options: { pres
   let group = 0;
   const flushImages = async () => {
     if (!imageRun.length) return;
-    result.push(...await prepareImages(imageRun, status, `photos-${++group}`, options.preserveDetails ?? false));
+    result.push(...await prepareImages(imageRun, status, `photos-${++group}`));
     imageRun = [];
   };
   // Only adjacent photos share a PDF. The array index is the part's stable order ID.

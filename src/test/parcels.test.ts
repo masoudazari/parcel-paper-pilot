@@ -2,6 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { ALLOWED_SIZES, buildCsv, mergeSupplements, normalizeDigits, parseParcels, parseSupplements } from '../lib/parcels';
 
 describe('Parcel export rules', () => {
+  it('puts province and city in front of the address once and keeps seven export fields', () => {
+    const [row] = parseParcels(JSON.stringify([{ recipient_name: 'x', recipient_phone: '', destination_city: 'شیراز', province: 'فارس', weight_grams: '', size: '5', full_address: 'خیابان ۱', postal_code: '' }]));
+    expect(row?.full_address).toBe('فارس، شیراز، خیابان 1');
+    expect(row && 'province' in row).toBe(false);
+    if (!row) throw new Error('Missing parcel');
+    expect(buildCsv([row])).toContain('"فارس، شیراز، خیابان 1"');
+    expect(Object.keys(row)).toHaveLength(7);
+  });
+  it('works when province is missing', () => {
+    const [row] = parseParcels(JSON.stringify([{ recipient_name: 'x', recipient_phone: '', destination_city: 'تهران', weight_grams: '', size: '', full_address: 'a', postal_code: '' }]));
+    expect(row?.full_address).toBe('تهران، a');
+  });
   const row = { recipient_name: 'علی', recipient_phone: '09123456789', destination_city: 'تهران', weight_grams: '500', size: '5', full_address: '', postal_code: '0123456789' };
   it.each(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '20', '40'])('allows carton size %s', size => {
     expect(ALLOWED_SIZES).toContain(size);

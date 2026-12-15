@@ -56,15 +56,12 @@ describe('PDF preparation limits and order', () => {
   it('rejects corrupt PDFs rather than bypassing validation for small files', async () => {
     await expect(preparePdfs([new File(['not PDF'], 'broken.pdf', { type: 'application/pdf' })], () => {})).rejects.toThrow('خراب یا رمزگذاری‌شده');
   });
-  it('packs 60 photos below 10 MiB in order without changing compression defaults', async () => {
+  it('packs 60 precompressed JPEGs below 10 MiB in order', async () => {
     const jpeg = Uint8Array.from(Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAeABQDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigD//2Q==', 'base64'));
-    const qualities: number[] = [];
     vi.stubGlobal('createImageBitmap', vi.fn(async (file: File) => ({ width: 600 + Number(file.name.split('.')[0]), height: 800, close() {} })));
-    vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => ({ fillRect() {}, drawImage() {} }), toBlob: (callback: (blob: Blob) => void, _mime: string, quality: number) => { qualities.push(quality); callback(new Blob([jpeg])); } }) });
     const files = Array.from({ length: 60 }, (_, i) => new File([jpeg], `${i}.jpg`, { type: 'image/jpeg' }));
     const parts = await preparePdfs(files, () => {});
     expect(await pageOrder(parts)).toEqual(Array.from({ length: 60 }, (_, i) => 600 + i));
-    expect(qualities).toEqual(Array(60).fill(0.72));
   });
   it('keeps multiple PDF inputs in their original order', async () => {
     const first = await fixture(1);

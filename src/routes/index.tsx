@@ -8,6 +8,8 @@ import { extractParcels, extractSupplements } from '@/lib/extract.functions';
 import { buildCsv, mergeSupplements, normalizeParcel, numberParcels, parcelHeaders, parcelKeys, type Parcel } from '@/lib/parcels';
 import { checkText, selectInput, MAX_TEXT_CHARS } from '@/lib/input-contract';
 import { processPdfs } from '@/lib/process-inputs';
+import { useIntake } from '@/lib/use-intake';
+import { formatSize, isHeic } from '@/lib/compress-client';
 
 export const Route = createFileRoute('/')({
   head: () => ({ meta: [
@@ -34,7 +36,8 @@ const asDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
 });
 
 function Index() {
-  const [files, setFiles] = useState<File[]>([]);
+  const [preserveDetails, setPreserveDetails] = useState(false);
+  const intake = useIntake(preserveDetails);
   const [rows, setRows] = useState<Parcel[]>([]);
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -44,7 +47,6 @@ function Index() {
   const [dragging, setDragging] = useState(false);
   const [text, setText] = useState('');
   const [warnings, setWarnings] = useState<string[]>([]);
-  const [preserveDetails, setPreserveDetails] = useState(false);
   const processing = useRef(false);
   const pdfInput = useRef<HTMLInputElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
@@ -54,15 +56,17 @@ function Index() {
   const missingSizes = rows.filter(row => !row.size).length;
   const resetOutput = () => { setDone(false); setRows([]); setWarnings([]); };
   const addFiles = (incoming: File[]) => {
-    const supported = incoming.filter(file => file.type === 'application/pdf' || file.type === 'image/jpeg' || file.type === 'image/png' || file.type === 'image/webp');
-    setError(supported.length !== incoming.length ? 'فقط PDF و عکس‌های JPEG، PNG و WebP پذیرفته می‌شوند.' : '');
-    setFiles(current => [...current, ...supported]); resetOutput();
+    const supported = incoming.filter(file => file.type === 'application/pdf' || file.type === 'image/jpeg' || file.type === 'image/png' || file.type === 'image/webp' || isHeic(file));
+    setError(supported.length !== incoming.length ? 'فقط PDF و عکس‌های JPEG، PNG، WebP و HEIC پذیرفته می‌شوند.' : '');
+    intake.add(supported); resetOutput();
   };
   async function process() {
     if (processing.current) return;
     let method: 'files' | 'text';
     try {
-      method = selectInput(files.length, text);
+      if (intake.pending) throw new Error('هنوز کاهش حجم عکس‌ها تمام نشده است.');
+      if (intake.failed) throw new Error('عکس‌های دارای خطا را حذف کنید.');
+      method = selectInput(intake.items.length, text);
       if (text.trim()) checkText(text);
       if (!consent) throw new Error('برای ارسال به Gemini، موافقت خود را اعلام کنید.');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'ورودی را بررسی کنید.'); return; }
@@ -77,7 +81,7 @@ function Index() {
       } else {
         setStatus('در حال آماده‌سازی فایل‌ها روی دستگاه شما…');
         const { preparePdfs } = await import('@/lib/prepare-inputs');
-        const pdfs = await preparePdfs(files, setStatus, { preserveDetails });
+        const pdfs = await preparePdfs(intake.sources, setStatus, { preserveDetails });
         let collected = await processPdfs(pdfs, data => extract({ data }), asDataUrl, setStatus);
         if (text.trim()) {
           setStatus('در حال اعمال یادداشت‌های وزن و سایز…');
@@ -105,7 +109,7 @@ function Index() {
         <p>فایل مرسوله‌های شما، آمادهٔ تبدیل به یک CSV مرتب.</p>
       </section>
       <div className="workflow-steps" aria-label="مراحل پردازش">
-        <div className="step current"><span>{files.length ? <Check size={14}/> : '۱'}</span>انتخاب فایل</div><div className="step-line"/>
+        <div className="step current"><span>{intake.items.length ? <Check size={14}/> : '۱'}</span>انتخاب فایل</div><div className="step-line"/>
         <div className={`step ${busy || done ? 'current' : ''}`}><span>{done ? <Check size={14}/> : '۲'}</span>استخراج با Gemini</div><div className="step-line"/>
         <div className={`step ${done ? 'current' : ''}`}><span>۳</span>دریافت CSV</div>
       </div>
@@ -124,7 +128,7 @@ function Index() {
           <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={event => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }}/>
           <p className="photo-note"><ImagePlus size={14}/> کاهش حجم روی دستگاه · تقسیم خودکار · حفظ ترتیب انتخاب</p>
           <label className="consent"><input type="checkbox" checked={preserveDetails} disabled={busy} onChange={event => { setPreserveDetails(event.target.checked); resetOutput(); }}/><span>حفظ جزئیات نوشته‌های ریز و دست‌نویس (حجم بیشتر)</span></label>
-          {files.length > 0 && <div className="file-list"><div className="file-list-heading"><span>{files.length.toLocaleString('fa-IR')} فایل انتخاب‌شده</span><Button variant="ghost" size="sm" disabled={busy} onClick={() => { setFiles([]); resetOutput(); }}><Trash2 size={14}/> پاک‌کردن</Button></div>{files.map((file, index) => <div className="file-row" key={`${file.name}-${index}`}><span className="file-type">{file.type.startsWith('image/') ? <ImagePlus size={19}/> : <FileText size={19}/>}</span><div><strong dir="auto">{file.name}</strong><span>{(file.size / 1024 / 1024).toFixed(2)} MB</span></div><Button variant="ghost" size="icon" aria-label={`حذف ${file.name}`} disabled={busy} onClick={() => { setFiles(current => current.filter((_, i) => index !== i)); resetOutput(); }}><X/></Button></div>)}</div>}
+          {intake.items.length > 0 && <div className="file-list"><div className="file-list-heading"><span>{intake.items.length.toLocaleString('fa-IR')} فایل انتخاب‌شده</span><Button variant="ghost" size="sm" disabled={busy} onClick={() => { intake.clear(); resetOutput(); }}><Trash2 size={14}/> پاک‌کردن</Button></div>{intake.items.map(item => <div className="file-row" key={item.id}><span className="file-type">{item.file.type.startsWith('image/') || isHeic(item.file) ? <ImagePlus size={19}/> : <FileText size={19}/>}</span><div><strong dir="auto">{item.file.name}</strong><span dir="ltr" className="text-xs">{item.status === 'ready' ? `${formatSize(item.file.size)} ← ${formatSize(item.outputs.reduce((sum, file) => sum + file.size, 0))}` : item.status === 'error' ? item.error : formatSize(item.file.size)}</span>{item.status === 'working' && <div className="mt-1 h-1 w-full overflow-hidden rounded bg-muted" role="progressbar" aria-label={`کاهش حجم ${item.file.name}`} aria-valuenow={item.progress} aria-valuemin={0} aria-valuemax={100}><div className="h-1 rounded bg-primary transition-all" style={{ width: `${item.progress}%` }}/></div>}</div><Button variant="ghost" size="icon" aria-label={`حذف ${item.file.name}`} disabled={busy} onClick={() => { intake.remove(item.id); resetOutput(); }}><X/></Button></div>)}</div>}
           <div className="mt-5 space-y-2">
             <label htmlFor="document-text" className="block text-sm font-medium">متن مدارک یا یادداشت وزن و سایز</label>
             <p id="document-text-help" className="text-xs text-muted-foreground leading-6">وزن و سایز مرسوله‌هایی که در فایل نیست را اینجا بنویسید؛ مثال: ۱ ۱۳۰۰ ۲ ۱۵۰۰ (شمارهٔ مرسوله، وزن به گرم، سایز اختیاری)</p>
@@ -132,7 +136,7 @@ function Index() {
             <p className="text-xs text-muted-foreground">{text.length.toLocaleString('fa-IR')} از {MAX_TEXT_CHARS.toLocaleString('fa-IR')} نویسه</p>
           </div>
           <label className="consent"><input type="checkbox" checked={consent} disabled={busy} onChange={event => setConsent(event.target.checked)}/><span>با ارسال فایل‌ها و متن واردشده به Google Gemini موافقم.</span></label>
-          <Button className="process-button" size="lg" disabled={busy || !consent} onClick={process}>{busy ? <LoaderCircle className="spin"/> : <Sparkles/>}{busy ? 'در حال استخراج…' : 'استخراج و ساخت CSV'}{!busy && <ArrowLeft className="button-arrow"/>}</Button>
+          <Button className="process-button" size="lg" disabled={busy || !consent || intake.pending || intake.failed} onClick={process}>{busy || intake.pending ? <LoaderCircle className="spin"/> : <Sparkles/>}{busy ? 'در حال استخراج…' : intake.pending ? 'در حال کاهش حجم عکس‌ها…' : 'استخراج و ساخت CSV'}{!busy && <ArrowLeft className="button-arrow"/>}</Button>
           {busy && <div className="processing-status" role="status"><span className="status-dot"/>{status}</div>}
           {error && <div className="error-message" role="alert">{error}</div>}
           <p className="privacy-note"><ShieldCheck size={15}/> فایل‌ها در این برنامه ذخیره نمی‌شوند.</p>

@@ -30,7 +30,9 @@ use the editor.
 <!-- LOVABLE:END -->
 
 - Keep parcel validation and CSV serialization in the shared browser-safe parcel module so the preview and server use the same field contract.
-- Prepare images and PDFs only through the browser-safe prepare-inputs module, measuring serialized PDFs and preserving contiguous source order; this keeps offline preparation consistent and avoids mixed-input reordering.
+- Prepare selected inputs through the cancellable three-task intake pipeline, using client-only compression and lazy legacy PDF rasterization; this keeps large input work off the server and results in selection order.
+- Pack already-compressed adjacent JPEGs once per estimated-size batch and verify serialized PDF limits in prepare-inputs, retaining sequential PDF splitting as a fallback; this avoids repeated rebuilding without reordering mixed inputs.
+- Prefix province and destination city only while parsing model extraction results, never during CSV serialization or supplements; this preserves seven export fields and avoids repeated address prefixes.
 - Call Gemini only inside the extraction server-function module with strict PDF-or-text extraction and numbered-row supplement contracts, so prompts and workspace credentials remain private.
 - Merge manual notes once after all parts succeed, using global parcel indices and shared parcel validation; this prevents part-local numbering and invalid carton sizes from corrupting the final CSV.
 - Send prepared parts through the sequential process-inputs pipeline and expose final CSV only after every part succeeds, so failed parts cannot produce a misleading partial download.
