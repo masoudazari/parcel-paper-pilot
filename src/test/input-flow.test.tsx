@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const { extract, supplement, prepare, extractionFn, supplementFn } = vi.hoisted(() => ({ extract: vi.fn(), supplement: vi.fn(), prepare: vi.fn(), extractionFn: vi.fn(), supplementFn: vi.fn() }));
 vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn === supplementFn ? supplement : extract }));
@@ -13,10 +13,10 @@ function mount() {
 }
 function consent() { fireEvent.click(screen.getByLabelText('با ارسال فایل‌ها و متن واردشده به Google Gemini موافقم.')); }
 function start() { fireEvent.click(screen.getByRole('button', { name: 'استخراج و ساخت CSV' })); }
-function attach(container: HTMLElement, names = ['one.pdf']) {
+async function attach(container: HTMLElement, names = ['one.pdf']) {
   const input = container.querySelector('input[accept="application/pdf"]');
   if (!input) throw new Error('Missing file input');
-  fireEvent.change(input, { target: { files: names.map(name => new File(['PDF'], name, { type: 'application/pdf' })) } });
+  await act(async () => { fireEvent.change(input, { target: { files: names.map(name => new File(['PDF'], name, { type: 'application/pdf' })) } }); });
 }
 beforeEach(() => { vi.resetAllMocks(); supplement.mockResolvedValue({ patches: [], error: null }); extract.mockResolvedValue({ rows: [row], error: null }); prepare.mockImplementation(async (files: File[]) => files); });
 afterEach(cleanup);
@@ -31,7 +31,7 @@ describe('Input flow', () => {
     expect(supplement).not.toHaveBeenCalled();
   });
   it('extracts all parts before one compact globally numbered notes call and overrides weights', async () => {
-    const { container } = mount(); attach(container, ['one.pdf', 'two.pdf']);
+    const { container } = mount(); await attach(container, ['one.pdf', 'two.pdf']);
     extract.mockResolvedValueOnce({ rows: [row, { ...row, recipient_name: 'سارا' }], error: null }).mockResolvedValueOnce({ rows: [{ ...row, recipient_name: 'رضا' }], error: null });
     supplement.mockResolvedValue({ patches: [{ index: 1, weight_grams: '۱۳۰۰', size: '۵' }, { index: 3, weight_grams: '۱۶۰۰', size: '۴۰' }], error: null });
     fireEvent.change(screen.getByLabelText('متن مدارک یا یادداشت وزن و سایز'), { target: { value: '۱ ۱۳۰۰ ۵\n۳ ۱۶۰۰ ۴۰' } });
@@ -51,7 +51,7 @@ describe('Input flow', () => {
     expect(cells.map(c => c[4])).toEqual(['5', '—', '40']);
   });
   it('reports out-of-range and ambiguous notes without adding rows or guessing', async () => {
-    const { container } = mount(); attach(container);
+    const { container } = mount(); await attach(container);
     supplement.mockResolvedValue({ patches: [{ index: 9, weight_grams: '1800' }, { index: 1 }], error: null });
     fireEvent.change(screen.getByLabelText('متن مدارک یا یادداشت وزن و سایز'), { target: { value: '۹ ۱۸۰۰\n۱ نامشخص' } });
     consent(); start();
@@ -62,13 +62,13 @@ describe('Input flow', () => {
     expect(screen.getAllByRole('status').map(node => node.textContent).join(' ')).toContain('۱ ردیف بدون سایز معتبر');
   });
   it('files alone require no supplementary call', async () => {
-    const { container } = mount(); attach(container); consent(); start();
+    const { container } = mount(); await attach(container); consent(); start();
     await waitFor(() => expect(screen.getByRole('button', { name: 'دریافت فایل CSV' })).toBeEnabled());
     expect(extract).toHaveBeenCalledTimes(1);
     expect(supplement).not.toHaveBeenCalled();
   });
   it('does not publish extracted rows when the final notes call fails', async () => {
-    const { container } = mount(); attach(container);
+    const { container } = mount(); await attach(container);
     supplement.mockResolvedValue({ patches: [], error: 'یادداشت‌ها ناموفق بود' });
     fireEvent.change(screen.getByLabelText('متن مدارک یا یادداشت وزن و سایز'), { target: { value: '۱ ۱۳۰۰' } });
     consent(); start();
@@ -88,7 +88,7 @@ describe('Input flow', () => {
     expect(extract).not.toHaveBeenCalled();
   });
   it('does not allow download when the second of three requests fails', async () => {
-    const { container } = mount(); attach(container, ['one.pdf', 'two.pdf', 'three.pdf']);
+    const { container } = mount(); await attach(container, ['one.pdf', 'two.pdf', 'three.pdf']);
     extract.mockResolvedValueOnce({ rows: [row], error: null }).mockResolvedValueOnce({ rows: [], error: 'خطای آزمایشی' });
     consent(); start();
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('بخش 2 از 3'));
