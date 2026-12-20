@@ -1,15 +1,16 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useServerFn } from '@tanstack/react-start';
-import { useRef, useState } from 'react';
-import { ArrowDownToLine, ArrowLeft, Check, CheckCheck, Camera, FileText, ImagePlus, LoaderCircle, Package, Plus, ShieldCheck, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { Fragment, useRef, useState } from 'react';
+import { ArrowDownToLine, ArrowLeft, Check, CheckCheck, Camera, FileText, ImagePlus, LoaderCircle, Package, Plus, Share2, ShieldCheck, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { extractParcels, extractSupplements } from '@/lib/extract.functions';
-import { buildCsv, mergeSupplements, normalizeParcel, numberParcels, parcelHeaders, parcelKeys, type Parcel } from '@/lib/parcels';
+import { extractParcels } from '@/lib/extract.functions';
+import { buildCsv, normalizeParcel, parcelHeaders, parcelKeys, type Parcel } from '@/lib/parcels';
 import { checkText, selectInput, MAX_TEXT_CHARS } from '@/lib/input-contract';
 import { processPdfs } from '@/lib/process-inputs';
 import { useIntake } from '@/lib/use-intake';
 import { formatSize, isHeic } from '@/lib/compress-client';
+import { buildXlsx, XLSX_TYPE } from '@/lib/xlsx';
 
 export const Route = createFileRoute('/')({
   head: () => ({ meta: [
@@ -27,6 +28,15 @@ function download(blob: Blob, filename: string) {
   const link = document.createElement('a');
   link.href = url; link.download = filename; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+async function shareOrDownload(file: File) {
+  // Must stay free of awaits before navigator.share: the share sheet needs the user's fresh tap.
+  const data = { files: [file], title: file.name };
+  if (typeof navigator !== 'undefined' && navigator.canShare?.(data)) {
+    try { await navigator.share(data); return; }
+    catch (failure) { if (failure instanceof DOMException && failure.name === 'AbortError') return; }
+  }
+  download(file, file.name);
 }
 const asDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
   const reader = new FileReader();
@@ -46,15 +56,21 @@ function Index() {
   const [consent, setConsent] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [text, setText] = useState('');
-  const [warnings, setWarnings] = useState<string[]>([]);
   const processing = useRef(false);
+  // Prepared PDF parts and finished parts of a failed run; reused only while the inputs stay exactly the same.
+  const resume = useRef<{ key: string; pdfs: File[]; done: Map<number, Parcel[]> } | null>(null);
   const pdfInput = useRef<HTMLInputElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const extract = useServerFn(extractParcels);
-  const supplement = useServerFn(extractSupplements);
   const missingSizes = rows.filter(row => !row.size).length;
-  const resetOutput = () => { setDone(false); setRows([]); setWarnings([]); };
+  const makeFile = (kind: 'csv' | 'xlsx') => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    return kind === 'csv'
+      ? new File([buildCsv(rows)], `parcels-${stamp}.csv`, { type: 'text/csv;charset=utf-8' })
+      : new File([buildXlsx(rows)], `parcels-${stamp}.xlsx`, { type: XLSX_TYPE });
+  };
+  const resetOutput = () => { setDone(false); setRows([]); };
   const addFiles = (incoming: File[]) => {
     const supported = incoming.filter(file => file.type === 'application/pdf' || file.type === 'image/jpeg' || file.type === 'image/png' || file.type === 'image/webp' || isHeic(file));
     setError(supported.length !== incoming.length ? 'فقط PDF و عکس‌های JPEG، PNG، WebP و HEIC پذیرفته می‌شوند.' : '');
@@ -71,7 +87,7 @@ function Index() {
       if (!consent) throw new Error('برای ارسال به Gemini، موافقت خود را اعلام کنید.');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'ورودی را بررسی کنید.'); return; }
     processing.current = true;
-    setBusy(true); setError(''); setDone(false); setRows([]); setWarnings([]);
+    setBusy(true); setError(''); setDone(false); setRows([]);
     try {
       if (method === 'text') {
         setStatus('در حال پردازش متن…');
@@ -79,18 +95,18 @@ function Index() {
         if (result.error) throw new Error(result.error);
         setRows(result.rows.map(normalizeParcel));
       } else {
-        setStatus('در حال آماده‌سازی فایل‌ها روی دستگاه شما…');
-        const { preparePdfs } = await import('@/lib/prepare-inputs');
-        const pdfs = await preparePdfs(intake.sources, setStatus, { preserveDetails });
-        let collected = await processPdfs(pdfs, data => extract({ data }), asDataUrl, setStatus);
-        if (text.trim()) {
-          setStatus('در حال اعمال یادداشت‌های وزن و سایز…');
-          const result = await supplement({ data: { rows: numberParcels(collected), notes: checkText(text) } });
-          if (result.error) throw new Error(result.error);
-          const merged = mergeSupplements(collected, result.patches, text);
-          collected = merged.rows;
-          setWarnings(merged.warnings);
+        const key = JSON.stringify([intake.sources.map(file => [file.name, file.size, file.lastModified]), preserveDetails, text.trim()]);
+        let session = resume.current?.key === key ? resume.current : null;
+        if (session) setStatus(`ادامه از بخش‌های ناتمام… (${session.done.size.toLocaleString('fa-IR')} از ${session.pdfs.length.toLocaleString('fa-IR')} بخش قبلاً کامل شده)`);
+        else {
+          setStatus('در حال آماده‌سازی فایل‌ها روی دستگاه شما…');
+          const { preparePdfs } = await import('@/lib/prepare-inputs');
+          session = { key, pdfs: await preparePdfs(intake.sources, setStatus, { preserveDetails }), done: new Map() };
+          resume.current = session;
         }
+        // Any text in the box goes to the end of every part's prompt, together with that part's page range.
+        const collected = await processPdfs(session.pdfs, data => extract({ data }), asDataUrl, setStatus, text.trim() ? checkText(text) : undefined, session.done);
+        resume.current = null;
         setRows(collected);
       }
       setDone(true); setStatus('استخراج کامل شد');
@@ -131,7 +147,7 @@ function Index() {
           {intake.items.length > 0 && <div className="file-list"><div className="file-list-heading"><span>{intake.items.length.toLocaleString('fa-IR')} فایل انتخاب‌شده</span><Button variant="ghost" size="sm" disabled={busy} onClick={() => { intake.clear(); resetOutput(); }}><Trash2 size={14}/> پاک‌کردن</Button></div>{intake.items.map(item => <div className="file-row" key={item.id}><span className="file-type">{item.file.type.startsWith('image/') || isHeic(item.file) ? <ImagePlus size={19}/> : <FileText size={19}/>}</span><div><strong dir="auto">{item.file.name}</strong><span dir="ltr" className="text-xs">{item.status === 'ready' ? `${formatSize(item.file.size)} ← ${formatSize(item.outputs.reduce((sum, file) => sum + file.size, 0))}` : item.status === 'error' ? item.error : formatSize(item.file.size)}</span>{item.status === 'working' && <div className="mt-1 h-1 w-full overflow-hidden rounded bg-muted" role="progressbar" aria-label={`کاهش حجم ${item.file.name}`} aria-valuenow={item.progress} aria-valuemin={0} aria-valuemax={100}><div className="h-1 rounded bg-primary transition-all" style={{ width: `${item.progress}%` }}/></div>}</div><Button variant="ghost" size="icon" aria-label={`حذف ${item.file.name}`} disabled={busy} onClick={() => { intake.remove(item.id); resetOutput(); }}><X/></Button></div>)}</div>}
           <div className="mt-5 space-y-2">
             <label htmlFor="document-text" className="block text-sm font-medium">متن مدارک یا یادداشت وزن و سایز</label>
-            <p id="document-text-help" className="text-xs text-muted-foreground leading-6">وزن و سایز مرسوله‌هایی که در فایل نیست را اینجا بنویسید؛ مثال: ۱ ۱۳۰۰ ۲ ۱۵۰۰ (شمارهٔ مرسوله، وزن به گرم، سایز اختیاری)</p>
+            <p id="document-text-help" className="text-xs text-muted-foreground leading-6">هر متنی که اینجا بنویسید، در انتهای درخواست به Gemini ارسال می‌شود؛ مثلاً وزن و سایزی که در فایل نیست: ۱ ۱۳۰۰ ۲ ۱۵۰۰ (شمارهٔ مرسوله، وزن به گرم، سایز اختیاری)</p>
             <Textarea id="document-text" aria-describedby="document-text-help" dir="auto" rows={6} value={text} disabled={busy} onChange={event => { setText(event.target.value); resetOutput(); setError(''); }} />
             <p className="text-xs text-muted-foreground">{text.length.toLocaleString('fa-IR')} از {MAX_TEXT_CHARS.toLocaleString('fa-IR')} نویسه</p>
           </div>
@@ -146,9 +162,13 @@ function Index() {
           <div className="output-preview"><div className="preview-top"><span className="preview-icon"><FileText size={19}/></span><div><strong>اطلاعات مرسوله‌ها</strong><span>۷ ستون · یک ردیف برای هر مرسوله</span></div><CheckCheck size={20} className="text-primary"/></div><div className="field-list">{parcelHeaders.map((header, index) => <div key={header}><span className="field-index">{String(index + 1).padStart(2,'0')}</span><span>{header}</span><Check size={14}/></div>)}</div><div className="preview-bottom"><span>ارقام انگلیسی</span><span>وزن به گرم</span><span>UTF-8</span></div></div>
           <div className="output-status">{done ? <><span className="success-icon"><Check/></span><h3>{rows.length.toLocaleString('fa-IR')} مرسوله استخراج شد</h3><p>{rows.length ? 'فایل CSV آمادهٔ دریافت است.' : 'در این سند مرسوله‌ای پیدا نشد.'}</p></> : busy ? <><LoaderCircle className="spin output-empty-icon"/><h3>در حال بررسی مرسوله‌ها</h3><p>{status}</p></> : <><ArrowDownToLine className="output-empty-icon"/><h3>هنوز خروجی‌ای ندارید</h3><p>منتظر فایل‌های شما هستیم</p></>}</div>
           {done && missingSizes > 0 && <p role="status" className="mb-3 text-xs text-warning">{missingSizes.toLocaleString('fa-IR')} ردیف بدون سایز معتبر</p>}
-          {warnings.length > 0 && <div role="status" className="mb-3 rounded-md bg-warning-soft p-3 text-xs leading-6 text-warning">{warnings.map(warning => <p key={warning}>{warning}</p>)}</div>}
-          <Button variant={done ? 'default' : 'secondary'} size="lg" className="download-button" disabled={busy || !done} onClick={() => download(new Blob([buildCsv(rows)], { type: 'text/csv;charset=utf-8' }), `parcels-${new Date().toISOString().slice(0,10)}.csv`)}><ArrowDownToLine/> دریافت فایل CSV</Button>
-          <p className="review-note">اطلاعات استخراج‌شده را پیش از استفاده بررسی کنید.</p>
+          <div className="grid grid-cols-[1fr_auto] gap-2">
+            {(['csv', 'xlsx'] as const).map(kind => <Fragment key={kind}>
+              <Button variant={done ? 'default' : 'secondary'} size="lg" className="download-button" disabled={busy || !done} onClick={() => { const file = makeFile(kind); download(file, file.name); }}><ArrowDownToLine/> {kind === 'csv' ? 'دریافت فایل CSV' : 'دریافت Excel (سایز خالی زرد)'}</Button>
+              <Button variant="outline" size="lg" aria-label={kind === 'csv' ? 'اشتراک‌گذاری CSV' : 'اشتراک‌گذاری Excel'} disabled={busy || !done} onClick={() => { void shareOrDownload(makeFile(kind)); }}><Share2/></Button>
+            </Fragment>)}
+          </div>
+          <p className="review-note">CSV رنگ ندارد؛ برای دیدن سایزهای خالی با رنگ زرد از فایل Excel استفاده کنید. اطلاعات استخراج‌شده را پیش از استفاده بررسی کنید.</p>
         </aside>
       </div>
       {rows.length > 0 && <section className="results"><div className="section-heading"><h2>پیش‌نمایش اطلاعات</h2><span>{rows.length.toLocaleString('fa-IR')} ردیف</span></div><div className="table-scroll"><table><thead><tr>{parcelHeaders.map(header => <th key={header}>{header}</th>)}</tr></thead><tbody>{rows.map((row,index) => <tr key={index}>{parcelKeys.map(key => <td key={key} dir="auto" className={key === 'size' && !row.size ? 'bg-warning-soft text-warning' : undefined} title={key === 'size' && !row.size ? 'سایز معتبر ثبت نشده' : undefined}>{row[key] || '—'}</td>)}</tr>)}</tbody></table></div></section>}
