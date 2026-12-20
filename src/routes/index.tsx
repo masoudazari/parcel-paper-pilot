@@ -30,16 +30,30 @@ function download(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 async function shareOrDownload(file: File, onError: (message: string) => void) {
-  // Call Web Share directly from the user's tap. Do not silently download when sharing fails.
+  // Start Web Share synchronously from the user's tap. If file sharing is blocked,
+  // fall back to a normal download so the user can share it from Android Downloads.
+  const fallbackToDownload = (reason: string) => {
+    try {
+      download(file, file.name);
+      onError(`${reason} فایل دانلود شد؛ آن را از پوشهٔ Downloads باز کنید و گزینهٔ اشتراک‌گذاری را بزنید.`);
+    } catch {
+      onError(`${reason} برای دریافت فایل از دکمهٔ دانلود کنار آن استفاده کنید.`);
+    }
+  };
   if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
-    onError('مرورگر شما اشتراک‌گذاری مستقیم فایل را پشتیبانی نمی‌کند. از دکمهٔ دانلود کنار آن استفاده کنید.');
+    fallbackToDownload('مرورگر شما اشتراک‌گذاری مستقیم فایل را پشتیبانی نمی‌کند.');
+    return;
+  }
+  if (typeof navigator.canShare === 'function' && !navigator.canShare({ files: [file] })) {
+    fallbackToDownload('مرورگر شما این نوع فایل را برای اشتراک‌گذاری نمی‌پذیرد.');
     return;
   }
   try {
     await navigator.share({ files: [file], title: file.name });
   } catch (failure) {
     if (failure instanceof DOMException && failure.name === 'AbortError') return;
-    onError(failure instanceof Error ? `اشتراک‌گذاری انجام نشد: ${failure.message}` : 'اشتراک‌گذاری فایل انجام نشد.');
+    const reason = failure instanceof Error ? `اشتراک‌گذاری مستقیم مجاز نشد (${failure.message}).` : 'اشتراک‌گذاری مستقیم مجاز نشد.';
+    fallbackToDownload(reason);
   }
 }
 const asDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
