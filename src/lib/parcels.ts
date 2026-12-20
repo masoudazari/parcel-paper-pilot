@@ -25,7 +25,7 @@ export const normalizeParcel = (row: Parcel): Parcel => ({ ...row, size: normali
 
 // Each non-empty correction line maps to the next parcel in document order.
 // Format: carton size, then weight in grams (for example: "4 1500").
-const correctionPattern = /^([0-9]{1,2})\s+([0-9]{1,7})$/;
+const correctionPattern = /^([0-9]{1,3})\s+([0-9]{1,7})$/;
 export function splitParcelCorrectionNotes(notes: string) {
   const correctionLines: string[] = [];
   const promptLines: string[] = [];
