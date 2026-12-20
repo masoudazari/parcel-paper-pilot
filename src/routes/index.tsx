@@ -29,31 +29,22 @@ function download(blob: Blob, filename: string) {
   link.href = url; link.download = filename; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
-async function shareOrDownload(file: File, onError: (message: string) => void) {
-  // Start Web Share synchronously from the user's tap. If file sharing is blocked,
-  // fall back to a normal download so the user can share it from Android Downloads.
-  const fallbackToDownload = (reason: string) => {
-    try {
-      download(file, file.name);
-      onError(`${reason} فایل دانلود شد؛ آن را از پوشهٔ Downloads باز کنید و گزینهٔ اشتراک‌گذاری را بزنید.`);
-    } catch {
-      onError(`${reason} برای دریافت فایل از دکمهٔ دانلود کنار آن استفاده کنید.`);
-    }
-  };
+async function sharePreparedFile(file: File, onError: (message: string) => void) {
   if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
-    fallbackToDownload('مرورگر شما اشتراک‌گذاری مستقیم فایل را پشتیبانی نمی‌کند.');
+    onError('این مرورگر اشتراک‌گذاری مستقیم فایل را پشتیبانی نمی‌کند. فایل در Downloads ذخیره شده است؛ از همان‌جا آن را به اشتراک بگذارید.');
     return;
   }
   if (typeof navigator.canShare === 'function' && !navigator.canShare({ files: [file] })) {
-    fallbackToDownload('مرورگر شما این نوع فایل را برای اشتراک‌گذاری نمی‌پذیرد.');
+    onError('مرورگر این فایل را برای اشتراک‌گذاری مستقیم نمی‌پذیرد. فایل در Downloads ذخیره شده است؛ از همان‌جا آن را به اشتراک بگذارید.');
     return;
   }
   try {
     await navigator.share({ files: [file], title: file.name });
+    onError('');
   } catch (failure) {
     if (failure instanceof DOMException && failure.name === 'AbortError') return;
-    const reason = failure instanceof Error ? `اشتراک‌گذاری مستقیم مجاز نشد (${failure.message}).` : 'اشتراک‌گذاری مستقیم مجاز نشد.';
-    fallbackToDownload(reason);
+    const detail = failure instanceof Error ? ` (${failure.message})` : '';
+    onError(`اشتراک‌گذاری مستقیم انجام نشد${detail}. فایل در Downloads ذخیره شده است؛ آن را از دانلودهای Chrome به اشتراک بگذارید.`);
   }
 }
 const asDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
@@ -71,6 +62,7 @@ function Index() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const [pendingShare, setPendingShare] = useState<{ file: File; kind: 'csv' | 'xlsx' } | null>(null);
   const [consent, setConsent] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [text, setText] = useState('');
@@ -185,8 +177,12 @@ function Index() {
             {(['csv', 'xlsx'] as const).map(kind => <div key={kind} className="grid grid-cols-2 gap-2">
               <Button type="button" variant="default" size="lg" className="download-button min-w-0 px-2" disabled={busy || !done} onClick={() => {
                 setError('');
-                try { void shareOrDownload(makeFile(kind), setError); }
-                catch (failure) { setError(failure instanceof Error ? failure.message : 'ساخت فایل برای اشتراک‌گذاری ناموفق بود.'); }
+                try {
+                  const file = makeFile(kind);
+                  download(file, file.name);
+                  setPendingShare({ file, kind });
+                  setError('فایل دانلود شد. برای بازکردن منوی اشتراک‌گذاری، دکمهٔ «اکنون اشتراک‌گذاری» را بزنید.');
+                } catch (failure) { setError(failure instanceof Error ? failure.message : 'ساخت فایل برای دانلود ناموفق بود.'); }
               }}><Share2/> {kind === 'csv' ? 'شیر CSV' : 'شیر Excel'}</Button>
               <Button type="button" variant="outline" size="lg" className="download-button min-w-0 px-2" disabled={busy || !done} onClick={() => {
                 setError('');
@@ -195,6 +191,9 @@ function Index() {
               }}><ArrowDownToLine/> {kind === 'csv' ? 'دانلود CSV' : 'دانلود Excel'}</Button>
             </div>)}
           </div>
+          {pendingShare && <Button type="button" size="lg" className="mt-2 w-full" onClick={() => { void sharePreparedFile(pendingShare.file, setError); }}>
+            <Share2/> اکنون اشتراک‌گذاری {pendingShare.kind === 'csv' ? 'CSV' : 'Excel'}
+          </Button>}
           {error && <div className="error-message mt-3" role="alert">{error}</div>}
           <p className="review-note">CSV رنگ ندارد؛ برای دیدن سایزهای خالی با رنگ زرد از فایل Excel استفاده کنید. اطلاعات استخراج‌شده را پیش از استفاده بررسی کنید.</p>
         </aside>
