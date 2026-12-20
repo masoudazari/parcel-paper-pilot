@@ -44,16 +44,19 @@ describe('Parcel export rules', () => {
     expect(row?.full_address).toBe('تهران، a');
   });
   const row = { recipient_name: 'علی', recipient_phone: '09123456789', destination_city: 'تهران', weight_grams: '500', size: '5', full_address: '', postal_code: '0123456789' };
-  it.each(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '20', '40'])('allows carton size %s', size => {
+  it.each(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '20', '40', '401'])('allows carton size %s', size => {
     expect(ALLOWED_SIZES).toContain(size);
     expect(parseParcels(JSON.stringify([{ ...row, size }]))[0]?.size).toBe(size);
   });
-  it.each(['13', '34', '0', '100', '5.5', 'abc'])('clears invalid carton size %s in extraction and CSV', size => {
+  it.each(['11', '12', '13', '34', '0', '100', '5.5', 'abc'])('clears invalid carton size %s in extraction and CSV', size => {
     expect(parseParcels(JSON.stringify([{ ...row, size }]))[0]?.size).toBe('');
     expect(buildCsv([{ ...row, size }]).split('\r\n')[1]?.split(',')[4]).toBe('""');
   });
   it('normalizes and trims valid Persian and Arabic carton sizes', () => {
-    expect(parseParcels(JSON.stringify([{ ...row, size: ' ۲۰ ' }, { ...row, size: '٤٠' }])).map(r => r.size)).toEqual(['20', '40']);
+    expect(parseParcels(JSON.stringify([{ ...row, size: ' ۲۰ ' }, { ...row, size: '٤٠' }, { ...row, size: '۴۰۱' }])).map(r => r.size)).toEqual(['20', '40', '401']);
+  });
+  it('normalizes OCR letter O in sizes 20 and 40', () => {
+    expect(parseParcels(JSON.stringify([{ ...row, size: '2O' }, { ...row, size: '4O' }])).map(r => r.size)).toEqual(['20', '40']);
   });
   it('converts Persian and Arabic digits to English', () => expect(normalizeDigits('۰۹۱۲٣٤٥٦٧٨٩')).toBe('09123456789'));
   it('preserves phone and postal code leading zeros', () => {
