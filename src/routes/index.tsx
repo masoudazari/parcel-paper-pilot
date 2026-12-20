@@ -5,7 +5,7 @@ import { ArrowDownToLine, ArrowLeft, Check, CheckCheck, Camera, FileText, ImageP
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { extractParcels } from '@/lib/extract.functions';
-import { buildCsv, normalizeParcel, parcelHeaders, parcelKeys, type Parcel } from '@/lib/parcels';
+import { applyOrderedParcelCorrections, buildCsv, normalizeParcel, parcelHeaders, parcelKeys, splitParcelCorrectionNotes, type Parcel } from '@/lib/parcels';
 import { checkText, selectInput, MAX_TEXT_CHARS } from '@/lib/input-contract';
 import { processPdfs } from '@/lib/process-inputs';
 import { useIntake } from '@/lib/use-intake';
@@ -29,14 +29,19 @@ function download(blob: Blob, filename: string) {
   link.href = url; link.download = filename; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
-async function shareOrDownload(file: File) {
-  // Must stay free of awaits before navigator.share: the share sheet needs the user's fresh tap.
-  const data = { files: [file], title: file.name };
-  if (typeof navigator !== 'undefined' && navigator.canShare?.(data)) {
-    try { await navigator.share(data); return; }
-    catch (failure) { if (failure instanceof DOMException && failure.name === 'AbortError') return; }
+async function shareOrDownload(file: File, onError: (message: string) => void) {
+  // Call Web Share directly from the user's tap. Do not silently download when sharing fails.
+  if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+    download(file, file.name);
+    onError('مرورگر شما اشتراک‌گذاری مستقیم فایل را پشتیبانی نمی‌کند؛ فایل دانلود شد.');
+    return;
   }
-  download(file, file.name);
+  try {
+    await navigator.share({ files: [file], title: file.name });
+  } catch (failure) {
+    if (failure instanceof DOMException && failure.name === 'AbortError') return;
+    onError(failure instanceof Error ? `اشتراک‌گذاری انجام نشد: ${failure.message}` : 'اشتراک‌گذاری فایل انجام نشد.');
+  }
 }
 const asDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
   const reader = new FileReader();
@@ -105,9 +110,10 @@ function Index() {
           resume.current = session;
         }
         // Any text in the box goes to the end of every part's prompt, together with that part's page range.
-        const collected = await processPdfs(session.pdfs, data => extract({ data }), asDataUrl, setStatus, text.trim() ? checkText(text) : undefined, session.done);
+        const { corrections, promptNotes } = splitParcelCorrectionNotes(text);
+        const collected = await processPdfs(session.pdfs, data => extract({ data }), asDataUrl, setStatus, promptNotes ? checkText(promptNotes) : undefined, session.done);
         resume.current = null;
-        setRows(collected);
+        setRows(applyOrderedParcelCorrections(collected, corrections));
       }
       setDone(true); setStatus('استخراج کامل شد');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'ارسال انجام نشد؛ دوباره امتحان کنید.'); }
@@ -147,7 +153,7 @@ function Index() {
           {intake.items.length > 0 && <div className="file-list"><div className="file-list-heading"><span>{intake.items.length.toLocaleString('fa-IR')} فایل انتخاب‌شده</span><Button variant="ghost" size="sm" disabled={busy} onClick={() => { intake.clear(); resetOutput(); }}><Trash2 size={14}/> پاک‌کردن</Button></div>{intake.items.map(item => <div className="file-row" key={item.id}><span className="file-type">{item.file.type.startsWith('image/') || isHeic(item.file) ? <ImagePlus size={19}/> : <FileText size={19}/>}</span><div><strong dir="auto">{item.file.name}</strong><span dir="ltr" className="text-xs">{item.status === 'ready' ? `${formatSize(item.file.size)} ← ${formatSize(item.outputs.reduce((sum, file) => sum + file.size, 0))}` : item.status === 'error' ? item.error : formatSize(item.file.size)}</span>{item.status === 'working' && <div className="mt-1 h-1 w-full overflow-hidden rounded bg-muted" role="progressbar" aria-label={`کاهش حجم ${item.file.name}`} aria-valuenow={item.progress} aria-valuemin={0} aria-valuemax={100}><div className="h-1 rounded bg-primary transition-all" style={{ width: `${item.progress}%` }}/></div>}</div><Button variant="ghost" size="icon" aria-label={`حذف ${item.file.name}`} disabled={busy} onClick={() => { intake.remove(item.id); resetOutput(); }}><X/></Button></div>)}</div>}
           <div className="mt-5 space-y-2">
             <label htmlFor="document-text" className="block text-sm font-medium">متن مدارک یا یادداشت وزن و سایز</label>
-            <p id="document-text-help" className="text-xs text-muted-foreground leading-6">هر متنی که اینجا بنویسید، در انتهای درخواست به Gemini ارسال می‌شود؛ مثلاً وزن و سایزی که در فایل نیست: ۱ ۱۳۰۰ ۲ ۱۵۰۰ (شمارهٔ مرسوله، وزن به گرم، سایز اختیاری)</p>
+            <p id="document-text-help" className="text-xs text-muted-foreground leading-6">برای اصلاح وزن و سایز، در هر خط «سایز وزن» بنویسید؛ هر خط به‌ترتیب روی مرسولهٔ بعدی اعمال می‌شود. مثال: 4 1500 یعنی سایز کارتن ۴ و وزن ۱۵۰۰ گرم برای مرسولهٔ اول. خط‌های اصلاحی مستقیماً پس از استخراج اعمال می‌شوند و بر عکس اولویت دارند.</p>
             <Textarea id="document-text" aria-describedby="document-text-help" dir="auto" rows={6} value={text} disabled={busy} onChange={event => { setText(event.target.value); resetOutput(); setError(''); }} />
             <p className="text-xs text-muted-foreground">{text.length.toLocaleString('fa-IR')} از {MAX_TEXT_CHARS.toLocaleString('fa-IR')} نویسه</p>
           </div>
@@ -164,8 +170,8 @@ function Index() {
           {done && missingSizes > 0 && <p role="status" className="mb-3 text-xs text-warning">{missingSizes.toLocaleString('fa-IR')} ردیف بدون سایز معتبر</p>}
           <div className="grid grid-cols-[1fr_auto] gap-2">
             {(['csv', 'xlsx'] as const).map(kind => <Fragment key={kind}>
-              <Button variant={done ? 'default' : 'secondary'} size="lg" className="download-button" disabled={busy || !done} onClick={() => { const file = makeFile(kind); download(file, file.name); }}><ArrowDownToLine/> {kind === 'csv' ? 'دریافت فایل CSV' : 'دریافت Excel (سایز خالی زرد)'}</Button>
-              <Button variant="outline" size="lg" aria-label={kind === 'csv' ? 'اشتراک‌گذاری CSV' : 'اشتراک‌گذاری Excel'} disabled={busy || !done} onClick={() => { void shareOrDownload(makeFile(kind)); }}><Share2/></Button>
+              <Button variant={done ? 'default' : 'secondary'} size="lg" className="download-button" disabled={busy || !done} onClick={() => { setError(''); void shareOrDownload(makeFile(kind), setError); }}><ArrowDownToLine/> {kind === 'csv' ? 'دریافت فایل CSV' : 'دریافت Excel (سایز خالی زرد)'}</Button>
+              <Button variant="outline" size="lg" aria-label={kind === 'csv' ? 'اشتراک‌گذاری CSV' : 'اشتراک‌گذاری Excel'} disabled={busy || !done} onClick={() => { setError(''); void shareOrDownload(makeFile(kind), setError); }}><Share2/></Button>
             </Fragment>)}
           </div>
           <p className="review-note">CSV رنگ ندارد؛ برای دیدن سایزهای خالی با رنگ زرد از فایل Excel استفاده کنید. اطلاعات استخراج‌شده را پیش از استفاده بررسی کنید.</p>
