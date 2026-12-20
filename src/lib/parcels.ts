@@ -20,6 +20,27 @@ export function normalizeSize(value: string): string {
   return ALLOWED_SIZES.some(allowed => allowed === size) ? size : '';
 }
 export const normalizeParcel = (row: Parcel): Parcel => ({ ...row, size: normalizeSize(row.size) });
+
+// Each non-empty correction line maps to the next parcel in document order.
+// Format: carton size, then weight in grams (for example: "4 1500").
+export function applyOrderedParcelCorrections(rows: Parcel[], notes: string): Parcel[] {
+  const corrections = notes.split(/\\r?\\n/)
+    .map(line => normalizeDigits(line).trim())
+    .filter(Boolean)
+    .map(line => {
+      const match = line.match(/^(\\d{1,2})\\s+([0-9]{1,7})$/);
+      if (!match) return null;
+      const size = normalizeSize(match[1] ?? '');
+      const weight = match[2] ?? '';
+      return size && weight ? { size, weight } : null;
+    });
+  if (!corrections.some(Boolean)) return rows;
+  let index = 0;
+  return rows.map(row => {
+    const correction = corrections[index++];
+    return correction ? { ...row, size: correction.size, weight_grams: correction.weight } : row;
+  });
+}
 const parseJson = (text: string): unknown => JSON.parse(text.trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, ''));
 export function parseParcels(text: string): Parcel[] {
   const rows = z.array(extractedSchema).parse(parseJson(text));
