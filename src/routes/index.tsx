@@ -167,12 +167,21 @@ function Index() {
           <div className="output-preview"><div className="preview-top"><span className="preview-icon"><FileText size={19}/></span><div><strong>اطلاعات مرسوله‌ها</strong><span>۷ ستون · یک ردیف برای هر مرسوله</span></div><CheckCheck size={20} className="text-primary"/></div><div className="field-list">{parcelHeaders.map((header, index) => <div key={header}><span className="field-index">{String(index + 1).padStart(2,'0')}</span><span>{header}</span><Check size={14}/></div>)}</div><div className="preview-bottom"><span>ارقام انگلیسی</span><span>وزن به گرم</span><span>UTF-8</span></div></div>
           <div className="output-status">{done ? <><span className="success-icon"><Check/></span><h3>{rows.length.toLocaleString('fa-IR')} مرسوله استخراج شد</h3><p>{rows.length ? 'فایل CSV آمادهٔ دریافت است.' : 'در این سند مرسوله‌ای پیدا نشد.'}</p></> : busy ? <><LoaderCircle className="spin output-empty-icon"/><h3>در حال بررسی مرسوله‌ها</h3><p>{status}</p></> : <><ArrowDownToLine className="output-empty-icon"/><h3>هنوز خروجی‌ای ندارید</h3><p>منتظر فایل‌های شما هستیم</p></>}</div>
           {done && missingSizes > 0 && <p role="status" className="mb-3 text-xs text-warning">{missingSizes.toLocaleString('fa-IR')} ردیف بدون سایز معتبر</p>}
-          <div className="grid grid-cols-[1fr_auto] gap-2">
-            {(['csv', 'xlsx'] as const).map(kind => <Fragment key={kind}>
-              <Button variant={done ? 'default' : 'secondary'} size="lg" className="download-button" disabled={busy || !done} onClick={() => { setError(''); void shareOrDownload(makeFile(kind), setError); }}><Share2/> {kind === 'csv' ? 'اشتراک‌گذاری فایل CSV' : 'اشتراک‌گذاری فایل Excel'}</Button>
-              <Button variant="outline" size="lg" aria-label={kind === 'csv' ? 'دانلود CSV' : 'دانلود Excel'} disabled={busy || !done} onClick={() => { const file = makeFile(kind); download(file, file.name); }}><ArrowDownToLine/></Button>
-            </Fragment>)}
+          <div className="space-y-3">
+            {(['csv', 'xlsx'] as const).map(kind => <div key={kind} className="grid grid-cols-2 gap-2">
+              <Button type="button" variant="default" size="lg" className="download-button min-w-0 px-2" disabled={busy || !done} onClick={() => {
+                setError('');
+                try { void shareOrDownload(makeFile(kind), setError); }
+                catch (failure) { setError(failure instanceof Error ? failure.message : 'ساخت فایل برای اشتراک‌گذاری ناموفق بود.'); }
+              }}><Share2/> {kind === 'csv' ? 'شیر CSV' : 'شیر Excel'}</Button>
+              <Button type="button" variant="outline" size="lg" className="download-button min-w-0 px-2" disabled={busy || !done} onClick={() => {
+                setError('');
+                try { const file = makeFile(kind); download(file, file.name); }
+                catch (failure) { setError(failure instanceof Error ? failure.message : 'ساخت فایل برای دانلود ناموفق بود.'); }
+              }}><ArrowDownToLine/> {kind === 'csv' ? 'دانلود CSV' : 'دانلود Excel'}</Button>
+            </div>)}
           </div>
+          {error && <div className="error-message mt-3" role="alert">{error}</div>}
           <p className="review-note">CSV رنگ ندارد؛ برای دیدن سایزهای خالی با رنگ زرد از فایل Excel استفاده کنید. اطلاعات استخراج‌شده را پیش از استفاده بررسی کنید.</p>
         </aside>
       </div>
