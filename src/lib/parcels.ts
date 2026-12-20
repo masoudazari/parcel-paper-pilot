@@ -18,7 +18,7 @@ export const ALLOWED_SIZES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10',
 export function normalizeSize(value: string): string {
   const raw = normalizeDigits(value).trim();
   // OCR/Gemini may read a round zero as the letter O in carton sizes 20 and 40.
-  const size = raw.replace(/[oO]/g, '0').replace(/[\s،,.-]/g, '');
+  const size = raw.replace(/[oO]/g, '0').replace(/\s/g, '');
   return ALLOWED_SIZES.some(allowed => allowed === size) ? size : '';
 }
 export const normalizeParcel = (row: Parcel): Parcel => ({ ...row, size: normalizeSize(row.size) });
