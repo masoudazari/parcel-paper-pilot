@@ -14,9 +14,11 @@ const withAddressPrefix = (row: z.infer<typeof extractedSchema>): Parcel => {
   return { ...parcel, full_address };
 };
 export const normalizeDigits = (text: string) => text.replace(/[۰-۹٠-٩]/g, digit => String('۰۱۲۳۴۵۶۷۸۹'.includes(digit) ? '۰۱۲۳۴۵۶۷۸۹'.indexOf(digit) : '٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
-export const ALLOWED_SIZES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '20', '40'] as const;
+export const ALLOWED_SIZES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '20', '40', '401'] as const;
 export function normalizeSize(value: string): string {
-  const size = normalizeDigits(value).trim();
+  const raw = normalizeDigits(value).trim();
+  // OCR/Gemini may read a round zero as the letter O in carton sizes 20 and 40.
+  const size = raw.replace(/[oO]/g, '0').replace(/[\s،,.-]/g, '');
   return ALLOWED_SIZES.some(allowed => allowed === size) ? size : '';
 }
 export const normalizeParcel = (row: Parcel): Parcel => ({ ...row, size: normalizeSize(row.size) });
