@@ -1,5 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { ALLOWED_SIZES, buildCsv, normalizeDigits, parseParcels } from '../lib/parcels';
+import { ALLOWED_SIZES, applyOrderedParcelCorrections, buildCsv, normalizeDigits, parseParcels, splitParcelCorrectionNotes } from '../lib/parcels';
+
+describe('Ordered parcel corrections', () => {
+  const makeRow = (weight: string, size: string) => ({
+    recipient_name: 'گیرنده', recipient_phone: '', destination_city: 'تهران',
+    weight_grams: weight, size, full_address: '', postal_code: '',
+  });
+  it('overrides only the first parcel when the first correction line is supplied', () => {
+    const rows = [makeRow('1500', '1'), makeRow('800', '2'), makeRow('900', '3')];
+    const split = splitParcelCorrectionNotes('4 1500');
+    expect(split).toEqual({ corrections: '4 1500', promptNotes: '' });
+    expect(applyOrderedParcelCorrections(rows, split.corrections)).toEqual([
+      makeRow('1500', '4'), makeRow('800', '2'), makeRow('900', '3'),
+    ]);
+  });
+  it('applies multiple correction lines to parcels in order and keeps other notes for Gemini', () => {
+    const rows = [makeRow('100', '1'), makeRow('200', '2'), makeRow('300', '3')];
+    const split = splitParcelCorrectionNotes('4 1500\nلطفاً نام گیرنده را دقیق بررسی کن\n5 2200');
+    expect(split.corrections).toBe('4 1500\n5 2200');
+    expect(split.promptNotes).toBe('لطفاً نام گیرنده را دقیق بررسی کن');
+    expect(applyOrderedParcelCorrections(rows, split.corrections).map(row => [row.size, row.weight_grams]))
+      .toEqual([['4', '1500'], ['5', '2200'], ['3', '300']]);
+  });
+  it('normalizes Persian digits in ordered corrections', () => {
+    const split = splitParcelCorrectionNotes('۴ ۱۵۰۰');
+    expect(split.corrections).toBe('4 1500');
+    expect(applyOrderedParcelCorrections([makeRow('1', '1')], split.corrections)[0])
+      .toMatchObject({ size: '4', weight_grams: '1500' });
+  });
+});
 
 describe('Parcel export rules', () => {
   it('puts province and city in front of the address once and keeps seven export fields', () => {
