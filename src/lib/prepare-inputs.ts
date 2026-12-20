@@ -1,12 +1,15 @@
 import { PDFDocument } from 'pdf-lib';
 import { LIMIT, SAFE } from './input-contract';
+import { pageCounts } from './page-counts';
 export { LIMIT, SAFE, MAX_TEXT_CHARS, checkText } from './input-contract';
 
 type Status = (message: string) => void;
 type CompressedImage = { bytes: Uint8Array; width: number; height: number };
 
-function pdfFile(bytes: Uint8Array, name: string) {
-  return new File([new Uint8Array(bytes).buffer], name, { type: 'application/pdf' });
+function pdfFile(bytes: Uint8Array, name: string, pages: number) {
+  const file = new File([new Uint8Array(bytes).buffer], name, { type: 'application/pdf' });
+  pageCounts.set(file, pages);
+  return file;
 }
 
 async function readJpeg(file: File): Promise<CompressedImage> {
@@ -32,7 +35,7 @@ async function prepareImages(images: File[], status: Status, namePrefix: string)
     for (const image of group) await addImage(doc, image);
     const bytes = await doc.save();
     if (bytes.byteLength > LIMIT) throw new Error('یکی از PDFهای ساخته‌شده بیش از ۱۰ مگابایت شد؛ «حفظ جزئیات» را خاموش کنید.');
-    result.push(pdfFile(bytes, `${namePrefix}-${result.length + 1}.pdf`));
+    result.push(pdfFile(bytes, `${namePrefix}-${result.length + 1}.pdf`, group.length));
     group = []; size = 0;
   };
   for (const [index, file] of images.entries()) {
@@ -53,7 +56,7 @@ async function splitPdf(file: File, status: Status): Promise<File[]> {
   catch { throw new Error(`PDF «${file.name}» خراب یا رمزگذاری‌شده است؛ نسخهٔ سالم و بدون رمز انتخاب کنید.`); }
   const total = source.getPageCount();
   if (!total) throw new Error(`PDF «${file.name}» صفحه‌ای ندارد.`);
-  if (file.size <= LIMIT) return [file];
+  if (file.size <= LIMIT) { pageCounts.set(file, total); return [file]; }
   const result: File[] = [];
   const base = file.name.replace(/\.pdf$/i, '');
   let start = 0;
@@ -67,7 +70,7 @@ async function splitPdf(file: File, status: Status): Promise<File[]> {
       pages.forEach(page => doc.addPage(page));
       const bytes = await doc.save();
       if (bytes.byteLength <= SAFE || (count === 1 && bytes.byteLength <= LIMIT)) {
-        result.push(pdfFile(bytes, `${base}-part${result.length + 1}.pdf`));
+        result.push(pdfFile(bytes, `${base}-part${result.length + 1}.pdf`, count));
         break;
       }
       if (count === 1) throw new Error(`صفحهٔ ${start + 1} از «${file.name}» به‌تنهایی از ۱۰ مگابایت بزرگ‌تر است؛ آن را کوچک‌تر کنید.`);
