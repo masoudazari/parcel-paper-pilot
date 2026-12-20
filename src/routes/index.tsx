@@ -191,8 +191,16 @@ function Index() {
               }}><ArrowDownToLine/> {kind === 'csv' ? 'دانلود CSV' : 'دانلود Excel'}</Button>
             </div>)}
           </div>
-          {pendingShare && <Button type="button" size="lg" className="mt-2 w-full" onClick={() => { void sharePreparedFile(pendingShare.file, setError); }}>
-            <Share2/> اکنون اشتراک‌گذاری {pendingShare.kind === 'csv' ? 'CSV' : 'Excel'}
+          {pendingShare && <Button type="button" size="lg" className="mt-2 w-full" onClick={() => {
+            setError('فایل دانلود شده است. اگر صفحهٔ دانلودها باز نشد، در Chrome منوی ⋮ را بزنید و «دانلودها» را انتخاب کنید؛ سپس کنار فایل روی اشتراک‌گذاری بزنید.');
+            try {
+              const downloadsTab = window.open('chrome://downloads/', '_blank');
+              if (!downloadsTab) setError('Chrome اجازهٔ بازکردن خودکار دانلودها را نداد. منوی ⋮ مرورگر را باز کنید و «دانلودها» را انتخاب کنید؛ سپس کنار فایل روی اشتراک‌گذاری بزنید.');
+            } catch {
+              setError('Chrome اجازهٔ بازکردن خودکار دانلودها را نداد. منوی ⋮ مرورگر را باز کنید و «دانلودها» را انتخاب کنید؛ سپس کنار فایل روی اشتراک‌گذاری بزنید.');
+            }
+          }}>
+            <Share2/> بازکردن دانلودهای Chrome
           </Button>}
           {error && <div className="error-message mt-3" role="alert">{error}</div>}
           <p className="review-note">CSV رنگ ندارد؛ برای دیدن سایزهای خالی با رنگ زرد از فایل Excel استفاده کنید. اطلاعات استخراج‌شده را پیش از استفاده بررسی کنید.</p>
