@@ -62,7 +62,7 @@ function Index() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [pendingShare, setPendingShare] = useState<{ file: File; kind: 'csv' | 'xlsx' } | null>(null);
+  const [pendingShare, setPendingShare] = useState<{ kind: 'csv' | 'xlsx' } | null>(null);
   const [consent, setConsent] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [text, setText] = useState('');
@@ -180,8 +180,8 @@ function Index() {
                 try {
                   const file = makeFile(kind);
                   download(file, file.name);
-                  setPendingShare({ file, kind });
-                  setError('فایل دانلود شد. برای بازکردن منوی اشتراک‌گذاری، دکمهٔ «اکنون اشتراک‌گذاری» را بزنید.');
+                  setPendingShare({ kind });
+                  setError('');
                 } catch (failure) { setError(failure instanceof Error ? failure.message : 'ساخت فایل برای دانلود ناموفق بود.'); }
               }}><Share2/> {kind === 'csv' ? 'شیر CSV' : 'شیر Excel'}</Button>
               <Button type="button" variant="outline" size="lg" className="download-button min-w-0 px-2" disabled={busy || !done} onClick={() => {
@@ -191,17 +191,10 @@ function Index() {
               }}><ArrowDownToLine/> {kind === 'csv' ? 'دانلود CSV' : 'دانلود Excel'}</Button>
             </div>)}
           </div>
-          {pendingShare && <Button type="button" size="lg" className="mt-2 w-full" onClick={() => {
-            setError('فایل دانلود شده است. اگر صفحهٔ دانلودها باز نشد، در Chrome منوی ⋮ را بزنید و «دانلودها» را انتخاب کنید؛ سپس کنار فایل روی اشتراک‌گذاری بزنید.');
-            try {
-              const downloadsTab = window.open('chrome://downloads/', '_blank');
-              if (!downloadsTab) setError('Chrome اجازهٔ بازکردن خودکار دانلودها را نداد. منوی ⋮ مرورگر را باز کنید و «دانلودها» را انتخاب کنید؛ سپس کنار فایل روی اشتراک‌گذاری بزنید.');
-            } catch {
-              setError('Chrome اجازهٔ بازکردن خودکار دانلودها را نداد. منوی ⋮ مرورگر را باز کنید و «دانلودها» را انتخاب کنید؛ سپس کنار فایل روی اشتراک‌گذاری بزنید.');
-            }
-          }}>
-            <Share2/> بازکردن دانلودهای Chrome
-          </Button>}
+          {pendingShare && <div className="mt-2 rounded-lg border p-3 text-sm leading-7" role="status">
+            <strong>فایل دانلود شد.</strong>
+            <p>برای ارسال، اعلان دانلود Chrome را پایین صفحهٔ گوشی باز کنید؛ یا در Chrome منوی ⋮ و سپس «دانلودها» را بزنید. کنار همین فایل، گزینهٔ اشتراک‌گذاری را انتخاب کنید.</p>
+          </div>}
           {error && <div className="error-message mt-3" role="alert">{error}</div>}
           <p className="review-note">CSV رنگ ندارد؛ برای دیدن سایزهای خالی با رنگ زرد از فایل Excel استفاده کنید. اطلاعات استخراج‌شده را پیش از استفاده بررسی کنید.</p>
         </aside>
