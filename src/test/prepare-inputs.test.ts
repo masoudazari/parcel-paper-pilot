@@ -2,6 +2,7 @@
 import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { preparePdfs } from '../lib/prepare-inputs';
+import { pageCounts } from '../lib/page-counts';
 import { LIMIT, SAFE, checkText, selectInput, extractionInputSchema } from '../lib/input-contract';
 
 async function fixture(pages: number, bytesPerPage = 0) {
@@ -93,5 +94,13 @@ describe('Input selection and server contract', () => {
     const invalid = 'data:application/pdf;base64,' + Buffer.alloc(10 * 1024 * 1024 + 1).toString('base64');
     expect(extractionInputSchema.safeParse({ name: 'x.pdf', pdf: invalid }).success).toBe(false);
     expect(extractionInputSchema.safeParse({ name: 'x.pdf', pdf: 'data:application/pdf;base64,@@@@' }).success).toBe(false);
+  });
+  it('records the page count of every prepared part', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([600, 800]); doc.addPage([601, 800]); doc.addPage([602, 800]);
+    const file = new File([new Uint8Array(await doc.save())], 'three.pdf', { type: 'application/pdf' });
+    const parts = await preparePdfs([file], () => {});
+    expect(parts).toHaveLength(1);
+    expect(pageCounts.get(parts[0] as File)).toBe(3);
   });
 });
