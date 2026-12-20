@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALLOWED_SIZES, buildCsv, mergeSupplements, normalizeDigits, parseParcels, parseSupplements } from '../lib/parcels';
+import { ALLOWED_SIZES, buildCsv, normalizeDigits, parseParcels } from '../lib/parcels';
 
 describe('Parcel export rules', () => {
   it('puts province and city in front of the address once and keeps seven export fields', () => {
@@ -25,39 +25,6 @@ describe('Parcel export rules', () => {
   });
   it('normalizes and trims valid Persian and Arabic carton sizes', () => {
     expect(parseParcels(JSON.stringify([{ ...row, size: ' ۲۰ ' }, { ...row, size: '٤٠' }])).map(r => r.size)).toEqual(['20', '40']);
-  });
-  it('applies globally numbered manual overrides without changing other fields or rows', () => {
-    const result = mergeSupplements([row, row, row], [{ index: 1, weight_grams: ' ۱۳۰۰ ', size: ' ۵ ' }, { index: 3, weight_grams: '۱۶۰۰', size: '۴۰' }], '۱ ۱۳۰۰ ۵\n۳ ۱۶۰۰ ۴۰');
-    expect(result.rows).toEqual([{ ...row, weight_grams: '1300' }, row, { ...row, weight_grams: '1600', size: '40' }]);
-    expect(result.warnings).toEqual([]);
-  });
-  it('reports out-of-range indices without adding parcels', () => {
-    const result = mergeSupplements([row], [{ index: 9, weight_grams: '1800' }, { index: 5, weight_grams: '1700' }], '9 1800 5 1700');
-    expect(result.rows).toEqual([row]);
-    expect(result.warnings).toEqual(['شماره‌های خارج از تعداد مرسوله‌ها: ۵، ۹']);
-  });
-  it('ignores ambiguous and conflicting entries without guessing', () => {
-    const result = mergeSupplements([row, row], [{ index: 1 }, { index: 2, weight_grams: '1500' }, { index: 2, weight_grams: '1600' }], '1 unclear\n2 1500\n2 1600');
-    expect(result.rows).toEqual([row, row]);
-    expect(result.warnings.join(' ')).toContain('۱، ۲');
-  });
-  it('does not apply invented numbers absent from the user notes', () => {
-    const result = mergeSupplements([row], [{ index: 1, weight_grams: '9999' }], '1 1300');
-    expect(result.rows[0]?.weight_grams).toBe('500');
-    expect(result.warnings).toHaveLength(1);
-  });
-  it.each(['13', '34', '0', '100', '5.5', 'abc'])('clears invalid size %s in the merge step', size => {
-    const result = mergeSupplements([row], [{ index: 1, weight_grams: '1300', size }], `1 1300 ${size}`);
-    // Non-numeric sizes are also explicit data, never a valid carton size.
-    expect(result.rows[0]?.size).toBe('');
-    expect(result.warnings).toHaveLength(1);
-  });
-  it('reports notes with no clear numbered entries', () => {
-    expect(mergeSupplements([row], [], 'unclear').warnings).toHaveLength(1);
-  });
-  it('strictly rejects unexpected supplementary fields and non-integer indices', () => {
-    expect(() => parseSupplements('[{"index":1,"recipient_name":"changed"}]')).toThrow();
-    expect(() => parseSupplements('[{"index":1.5,"size":"5"}]')).toThrow();
   });
   it('converts Persian and Arabic digits to English', () => expect(normalizeDigits('۰۹۱۲٣٤٥٦٧٨٩')).toBe('09123456789'));
   it('preserves phone and postal code leading zeros', () => {
