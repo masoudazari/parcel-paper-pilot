@@ -32,8 +32,7 @@ function download(blob: Blob, filename: string) {
 async function shareOrDownload(file: File, onError: (message: string) => void) {
   // Call Web Share directly from the user's tap. Do not silently download when sharing fails.
   if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
-    download(file, file.name);
-    onError('مرورگر شما اشتراک‌گذاری مستقیم فایل را پشتیبانی نمی‌کند؛ فایل دانلود شد.');
+    onError('مرورگر شما اشتراک‌گذاری مستقیم فایل را پشتیبانی نمی‌کند. از دکمهٔ دانلود کنار آن استفاده کنید.');
     return;
   }
   try {
@@ -170,8 +169,8 @@ function Index() {
           {done && missingSizes > 0 && <p role="status" className="mb-3 text-xs text-warning">{missingSizes.toLocaleString('fa-IR')} ردیف بدون سایز معتبر</p>}
           <div className="grid grid-cols-[1fr_auto] gap-2">
             {(['csv', 'xlsx'] as const).map(kind => <Fragment key={kind}>
-              <Button variant={done ? 'default' : 'secondary'} size="lg" className="download-button" disabled={busy || !done} onClick={() => { setError(''); void shareOrDownload(makeFile(kind), setError); }}><ArrowDownToLine/> {kind === 'csv' ? 'دریافت فایل CSV' : 'دریافت Excel (سایز خالی زرد)'}</Button>
-              <Button variant="outline" size="lg" aria-label={kind === 'csv' ? 'اشتراک‌گذاری CSV' : 'اشتراک‌گذاری Excel'} disabled={busy || !done} onClick={() => { setError(''); void shareOrDownload(makeFile(kind), setError); }}><Share2/></Button>
+              <Button variant={done ? 'default' : 'secondary'} size="lg" className="download-button" disabled={busy || !done} onClick={() => { setError(''); void shareOrDownload(makeFile(kind), setError); }}><Share2/> {kind === 'csv' ? 'اشتراک‌گذاری فایل CSV' : 'اشتراک‌گذاری فایل Excel'}</Button>
+              <Button variant="outline" size="lg" aria-label={kind === 'csv' ? 'دانلود CSV' : 'دانلود Excel'} disabled={busy || !done} onClick={() => { const file = makeFile(kind); download(file, file.name); }}><ArrowDownToLine/></Button>
             </Fragment>)}
           </div>
           <p className="review-note">CSV رنگ ندارد؛ برای دیدن سایزهای خالی با رنگ زرد از فایل Excel استفاده کنید. اطلاعات استخراج‌شده را پیش از استفاده بررسی کنید.</p>
