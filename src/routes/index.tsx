@@ -29,24 +29,6 @@ function download(blob: Blob, filename: string) {
   link.href = url; link.download = filename; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
-async function sharePreparedFile(file: File, onError: (message: string) => void) {
-  if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
-    onError('این مرورگر اشتراک‌گذاری مستقیم فایل را پشتیبانی نمی‌کند. فایل در Downloads ذخیره شده است؛ از همان‌جا آن را به اشتراک بگذارید.');
-    return;
-  }
-  if (typeof navigator.canShare === 'function' && !navigator.canShare({ files: [file] })) {
-    onError('مرورگر این فایل را برای اشتراک‌گذاری مستقیم نمی‌پذیرد. فایل در Downloads ذخیره شده است؛ از همان‌جا آن را به اشتراک بگذارید.');
-    return;
-  }
-  try {
-    await navigator.share({ files: [file], title: file.name });
-    onError('');
-  } catch (failure) {
-    if (failure instanceof DOMException && failure.name === 'AbortError') return;
-    const detail = failure instanceof Error ? ` (${failure.message})` : '';
-    onError(`اشتراک‌گذاری مستقیم انجام نشد${detail}. فایل در Downloads ذخیره شده است؛ آن را از دانلودهای Chrome به اشتراک بگذارید.`);
-  }
-}
 const asDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('خواندن فایل ناموفق بود.'));
