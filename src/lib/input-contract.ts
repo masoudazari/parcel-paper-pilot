@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { numberedParcelSchema } from './parcels';
 
 export const LIMIT = 10 * 1024 * 1024;
 export const SAFE = Math.floor(LIMIT * 0.95);
@@ -29,11 +28,12 @@ const pdfData = z.string().max(prefix.length + 4 * Math.ceil(LIMIT / 3)).refine(
 
 // Strict alternatives preserve the existing PDF API and reject ambiguous inputs/prompts.
 export const extractionInputSchema = z.union([
-  z.object({ name: z.string().max(200), pdf: pdfData }).strict(),
+  z.object({
+    name: z.string().max(200), pdf: pdfData,
+    // Free text typed by the user, appended to the end of the prompt; page range tells the model which pages this part holds.
+    notes: z.string().transform(checkText).optional(),
+    pageStart: z.number().int().positive().optional(), pageEnd: z.number().int().positive().optional(), totalPages: z.number().int().positive().optional(),
+  }).strict(),
   z.object({ text: z.string().transform(checkText) }).strict(),
 ]);
 export type ExtractionInput = z.infer<typeof extractionInputSchema>;
-export const supplementInputSchema = z.object({
-  rows: z.array(numberedParcelSchema),
-  notes: z.string().transform(checkText),
-}).strict();
