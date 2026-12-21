@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { parseParcels } from './parcels';
 import { extractionInputSchema } from './input-contract';
 
-type PdfInput = Extract<z.infer<typeof extractionInputSchema>, { pdf: string }>;
+type ExtractionData = z.infer<typeof extractionInputSchema>;
+type PdfInput = Extract<ExtractionData, { pdf: string }>;
 
 // Paid providers stay hard-disabled. No OpenAI or Claude request can be made by this code.
 const OPENAI_ENABLED = false;
@@ -18,7 +19,8 @@ export function notesText(data: PdfInput) {
   return `یادداشت کاربر:\n${data.notes}\n\n${range}`.trim();
 }
 
-function userText(data: PdfInput): string {
+function userText(data: ExtractionData): string {
+  if ('text' in data) return data.text;
   return [
     'اطلاعات مرسوله‌های این PDF را استخراج کن.',
     data.notes ? notesText(data) : '',
@@ -41,7 +43,7 @@ function parseGeminiText(payload: unknown): string {
   return text;
 }
 
-async function extractWithGemini(data: PdfInput): Promise<string> {
+async function extractWithGemini(data: ExtractionData): Promise<string> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error('اعتبار Lovable تمام شده و کلید مستقیم Gemini هم تنظیم نشده است. در تنظیمات Secrets پروژه، GEMINI_API_KEY را اضافه کنید.');
   const parts: Array<Record<string, unknown>> = [{ text: userText(data) }];
