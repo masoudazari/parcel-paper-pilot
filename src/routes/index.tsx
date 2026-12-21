@@ -45,7 +45,6 @@ function Index() {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [pendingShare, setPendingShare] = useState<{ kind: 'csv' | 'xlsx' } | null>(null);
-  const [consent, setConsent] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [text, setText] = useState('');
   const processing = useRef(false);
@@ -76,7 +75,6 @@ function Index() {
       if (intake.failed) throw new Error('عکس‌های دارای خطا را حذف کنید.');
       method = selectInput(intake.items.length, text);
       if (text.trim()) checkText(text);
-      if (!consent) throw new Error('برای ارسال به Gemini، موافقت خود را اعلام کنید.');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'ورودی را بررسی کنید.'); return; }
     processing.current = true;
     setBusy(true); setError(''); setDone(false); setRows([]);
@@ -144,17 +142,9 @@ function Index() {
             <Textarea id="document-text" aria-describedby="document-text-help" dir="auto" rows={6} value={text} disabled={busy} onChange={event => { setText(event.target.value); resetOutput(); setError(''); }} />
             <p className="text-xs text-muted-foreground">{text.length.toLocaleString('fa-IR')} از {MAX_TEXT_CHARS.toLocaleString('fa-IR')} نویسه</p>
           </div>
-          <label className="consent"><input type="checkbox" checked={consent} disabled={busy} onChange={event => setConsent(event.target.checked)}/><span>با ارسال فایل‌ها و متن واردشده به Google Gemini موافقم.</span></label>
-          <Button className="process-button" size="lg" disabled={busy || !consent || intake.pending || intake.failed} onClick={process}>{busy || intake.pending ? <LoaderCircle className="spin"/> : <Sparkles/>}{busy ? 'در حال استخراج…' : intake.pending ? 'در حال کاهش حجم عکس‌ها…' : 'استخراج و ساخت CSV'}{!busy && <ArrowLeft className="button-arrow"/>}</Button>
+          <Button className="process-button" size="lg" disabled={busy || intake.pending || intake.failed} onClick={process}>{busy || intake.pending ? <LoaderCircle className="spin"/> : <Sparkles/>}{busy ? 'در حال استخراج…' : intake.pending ? 'در حال کاهش حجم عکس‌ها…' : 'استخراج و ساخت CSV'}{!busy && <ArrowLeft className="button-arrow"/>}</Button>
           {busy && <div className="processing-status" role="status"><span className="status-dot"/>{status}</div>}
           {error && <div className="error-message" role="alert">{error}</div>}
-          <p className="privacy-note"><ShieldCheck size={15}/> فایل‌ها در این برنامه ذخیره نمی‌شوند.</p>
-        </section>
-        <aside className="output-section">
-          <div className="section-heading"><h2><span className="section-number">02</span> خروجی شما</h2><span className="csv-badge">CSV</span></div>
-          <div className="output-preview"><div className="preview-top"><span className="preview-icon"><FileText size={19}/></span><div><strong>اطلاعات مرسوله‌ها</strong><span>۷ ستون · یک ردیف برای هر مرسوله</span></div><CheckCheck size={20} className="text-primary"/></div><div className="field-list">{parcelHeaders.map((header, index) => <div key={header}><span className="field-index">{String(index + 1).padStart(2,'0')}</span><span>{header}</span><Check size={14}/></div>)}</div><div className="preview-bottom"><span>ارقام انگلیسی</span><span>وزن به گرم</span><span>UTF-8</span></div></div>
-          <div className="output-status">{done ? <><span className="success-icon"><Check/></span><h3>{rows.length.toLocaleString('fa-IR')} مرسوله استخراج شد</h3><p>{rows.length ? 'فایل CSV آمادهٔ دریافت است.' : 'در این سند مرسوله‌ای پیدا نشد.'}</p></> : busy ? <><LoaderCircle className="spin output-empty-icon"/><h3>در حال بررسی مرسوله‌ها</h3><p>{status}</p></> : <><ArrowDownToLine className="output-empty-icon"/><h3>هنوز خروجی‌ای ندارید</h3><p>منتظر فایل‌های شما هستیم</p></>}</div>
-          {done && missingSizes > 0 && <p role="status" className="mb-3 text-xs text-warning">{missingSizes.toLocaleString('fa-IR')} ردیف بدون سایز معتبر</p>}
           <div className="space-y-3">
             {(['csv', 'xlsx'] as const).map(kind => <div key={kind} className="grid grid-cols-2 gap-2">
               <Button type="button" variant="default" size="lg" className="download-button min-w-0 px-2" disabled={busy || !done} onClick={() => {
@@ -177,6 +167,13 @@ function Index() {
             <strong>فایل دانلود شد.</strong>
             <p>برای ارسال، اعلان دانلود Chrome را پایین صفحهٔ گوشی باز کنید؛ یا در Chrome منوی ⋮ و سپس «دانلودها» را بزنید. کنار همین فایل، گزینهٔ اشتراک‌گذاری را انتخاب کنید.</p>
           </div>}
+          <p className="privacy-note"><ShieldCheck size={15}/> فایل‌ها در این برنامه ذخیره نمی‌شوند.</p>
+        </section>
+        <aside className="output-section">
+          <div className="section-heading"><h2><span className="section-number">02</span> خروجی شما</h2><span className="csv-badge">CSV</span></div>
+          <div className="output-preview"><div className="preview-top"><span className="preview-icon"><FileText size={19}/></span><div><strong>اطلاعات مرسوله‌ها</strong><span>۷ ستون · یک ردیف برای هر مرسوله</span></div><CheckCheck size={20} className="text-primary"/></div><div className="field-list">{parcelHeaders.map((header, index) => <div key={header}><span className="field-index">{String(index + 1).padStart(2,'0')}</span><span>{header}</span><Check size={14}/></div>)}</div><div className="preview-bottom"><span>ارقام انگلیسی</span><span>وزن به گرم</span><span>UTF-8</span></div></div>
+          <div className="output-status">{done ? <><span className="success-icon"><Check/></span><h3>{rows.length.toLocaleString('fa-IR')} مرسوله استخراج شد</h3><p>{rows.length ? 'فایل CSV آمادهٔ دریافت است.' : 'در این سند مرسوله‌ای پیدا نشد.'}</p></> : busy ? <><LoaderCircle className="spin output-empty-icon"/><h3>در حال بررسی مرسوله‌ها</h3><p>{status}</p></> : <><ArrowDownToLine className="output-empty-icon"/><h3>هنوز خروجی‌ای ندارید</h3><p>منتظر فایل‌های شما هستیم</p></>}</div>
+          {done && missingSizes > 0 && <p role="status" className="mb-3 text-xs text-warning">{missingSizes.toLocaleString('fa-IR')} ردیف بدون سایز معتبر</p>}
           {error && <div className="error-message mt-3" role="alert">{error}</div>}
           <p className="review-note">CSV رنگ ندارد؛ برای دیدن سایزهای خالی با رنگ زرد از فایل Excel استفاده کنید. اطلاعات استخراج‌شده را پیش از استفاده بررسی کنید.</p>
         </aside>
