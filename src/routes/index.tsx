@@ -145,7 +145,7 @@ function Index() {
           <Button className="process-button" size="lg" disabled={busy || intake.pending || intake.failed} onClick={process}>{busy || intake.pending ? <LoaderCircle className="spin"/> : <Sparkles/>}{busy ? 'در حال استخراج…' : intake.pending ? 'در حال کاهش حجم عکس‌ها…' : 'استخراج و ساخت CSV'}{!busy && <ArrowLeft className="button-arrow"/>}</Button>
           {busy && <div className="processing-status" role="status"><span className="status-dot"/>{status}</div>}
           {error && <div className="error-message" role="alert">{error}</div>}
-          <div className="space-y-3">
+          <div className="mt-8 space-y-3">
             {(['csv', 'xlsx'] as const).map(kind => <div key={kind} className="grid grid-cols-2 gap-2">
               <Button type="button" variant="default" size="lg" className="download-button min-w-0 px-2" disabled={busy || !done} onClick={() => {
                 setError('');
