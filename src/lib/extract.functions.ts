@@ -55,24 +55,36 @@ async function extractWithGemini(data: ExtractionData): Promise<string> {
       },
     });
   }
-  const response = await fetch(
-    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-        contents: [{ role: 'user', parts }],
-        generationConfig: { temperature: 0, responseMimeType: 'application/json' },
-      }),
-      signal: AbortSignal.timeout(120_000),
-    },
-  );
-  const payload: unknown = await response.json().catch(() => ({}));
+  // Retry temporary Gemini 503 capacity outages up to two times (three attempts total).
+  const retryDelaysMs = [1000, 2000];
+  let response: Response;
+  let payload: unknown;
+  for (let attempt = 0; ; attempt++) {
+    response = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          contents: [{ role: 'user', parts }],
+          generationConfig: { temperature: 0, responseMimeType: 'application/json' },
+        }),
+        signal: AbortSignal.timeout(120_000),
+      },
+    );
+    payload = await response.json().catch(() => ({}));
+    if (response.status !== 503 || attempt >= retryDelaysMs.length) break;
+    console.warn(`Gemini returned 503; retrying attempt ${attempt + 2}/3.`);
+    await new Promise(resolve => setTimeout(resolve, retryDelaysMs[attempt]));
+  }
   if (!response.ok) {
     const message = (payload as { error?: { message?: string } })?.error?.message;
-    if (response.status === 429 || response.status === 503) {
-      throw new Error('سهمیه یا ظرفیت مستقیم Gemini فعلاً در دسترس نیست. کمی بعد دوباره تلاش کنید.');
+    if (response.status === 429) {
+      throw new Error(`محدودیت درخواست یا سهمیه Gemini (429): ${message ?? 'سهمیه یا سرعت مجاز درخواست‌ها کافی نیست.'}`);
+    }
+    if (response.status === 503) {
+      throw new Error(`سرویس Gemini پس از ۳ تلاش همچنان در دسترس نبود (503): ${message ?? 'ظرفیت موقت سرویس تکمیل است. کمی بعد دوباره تلاش کنید.'}`);
     }
     if (response.status === 400) throw new Error(`Gemini فایل یا درخواست را نپذیرفت: ${message ?? 'درخواست نامعتبر'}`);
     if (response.status === 401 || response.status === 403) {
