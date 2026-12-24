@@ -10,7 +10,6 @@ import { checkText, selectInput, MAX_TEXT_CHARS } from '@/lib/input-contract';
 import { processPdfs } from '@/lib/process-inputs';
 import { useIntake } from '@/lib/use-intake';
 import { formatSize, isHeic } from '@/lib/compress-client';
-import { buildXlsx, XLSX_TYPE } from '@/lib/xlsx';
 
 export const Route = createFileRoute('/')({
   head: () => ({ meta: [
@@ -44,7 +43,7 @@ function Index() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [pendingShare, setPendingShare] = useState<{ kind: 'csv' | 'xlsx' } | null>(null);
+  const [pendingShare, setPendingShare] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [text, setText] = useState('');
   const processing = useRef(false);
@@ -55,11 +54,9 @@ function Index() {
   const cameraInput = useRef<HTMLInputElement>(null);
   const extract = useServerFn(extractParcels);
   const missingSizes = rows.filter(row => !row.size).length;
-  const makeFile = (kind: 'csv' | 'xlsx') => {
+  const makeCsvFile = () => {
     const stamp = new Date().toISOString().slice(0, 10);
-    return kind === 'csv'
-      ? new File([buildCsv(rows)], `parcels-${stamp}.csv`, { type: 'text/csv;charset=utf-8' })
-      : new File([buildXlsx(rows)], `parcels-${stamp}.xlsx`, { type: XLSX_TYPE });
+    return new File([buildCsv(rows)], `parcels-${stamp}.csv`, { type: 'text/csv;charset=utf-8' });
   };
   const resetOutput = () => { setDone(false); setRows([]); };
   const addFiles = (incoming: File[]) => {
@@ -145,23 +142,21 @@ function Index() {
           <Button className="process-button" size="lg" disabled={busy || intake.pending || intake.failed} onClick={process}>{busy || intake.pending ? <LoaderCircle className="spin"/> : <Sparkles/>}{busy ? 'در حال استخراج…' : intake.pending ? 'در حال کاهش حجم عکس‌ها…' : 'استخراج و ساخت CSV'}{!busy && <ArrowLeft className="button-arrow"/>}</Button>
           {busy && <div className="processing-status" role="status"><span className="status-dot"/>{status}</div>}
           {error && <div className="error-message" role="alert">{error}</div>}
-          <div className="mt-8 space-y-3">
-            {(['csv', 'xlsx'] as const).map(kind => <div key={kind} className="grid grid-cols-2 gap-2">
-              <Button type="button" variant="default" size="lg" className="download-button min-w-0 px-2" disabled={busy || !done} onClick={() => {
+          <div className="mt-8 grid grid-cols-[0.8fr_1.2fr] gap-2">
+            <Button type="button" variant="default" size="lg" className="download-button min-w-0 px-2" disabled={busy || !done} onClick={() => {
+              setError('');
+              try {
+                const file = makeCsvFile();
+                download(file, file.name);
+                setPendingShare(true);
                 setError('');
-                try {
-                  const file = makeFile(kind);
-                  download(file, file.name);
-                  setPendingShare({ kind });
-                  setError('');
-                } catch (failure) { setError(failure instanceof Error ? failure.message : 'ساخت فایل برای دانلود ناموفق بود.'); }
-              }}><Share2/> {kind === 'csv' ? 'شیر CSV' : 'شیر Excel'}</Button>
-              <Button type="button" variant="outline" size="lg" className="download-button min-w-0 px-2" disabled={busy || !done} onClick={() => {
-                setError('');
-                try { const file = makeFile(kind); download(file, file.name); }
-                catch (failure) { setError(failure instanceof Error ? failure.message : 'ساخت فایل برای دانلود ناموفق بود.'); }
-              }}><ArrowDownToLine/> {kind === 'csv' ? 'دانلود CSV' : 'دانلود Excel'}</Button>
-            </div>)}
+              } catch (failure) { setError(failure instanceof Error ? failure.message : 'ساخت فایل برای اشتراک‌گذاری ناموفق بود.'); }
+            }}><Share2/> شیر CSV</Button>
+            <Button type="button" variant="outline" size="lg" className="download-button min-w-0 px-2" disabled={busy || !done} onClick={() => {
+              setError('');
+              try { const file = makeCsvFile(); download(file, file.name); }
+              catch (failure) { setError(failure instanceof Error ? failure.message : 'ساخت فایل برای دانلود ناموفق بود.'); }
+            }}><ArrowDownToLine/> دانلود CSV</Button>
           </div>
           {pendingShare && <div className="mt-2 rounded-lg border p-3 text-sm leading-7" role="status">
             <strong>فایل دانلود شد.</strong>
@@ -175,7 +170,7 @@ function Index() {
           <div className="output-status">{done ? <><span className="success-icon"><Check/></span><h3>{rows.length.toLocaleString('fa-IR')} مرسوله استخراج شد</h3><p>{rows.length ? 'فایل CSV آمادهٔ دریافت است.' : 'در این سند مرسوله‌ای پیدا نشد.'}</p></> : busy ? <><LoaderCircle className="spin output-empty-icon"/><h3>در حال بررسی مرسوله‌ها</h3><p>{status}</p></> : <><ArrowDownToLine className="output-empty-icon"/><h3>هنوز خروجی‌ای ندارید</h3><p>منتظر فایل‌های شما هستیم</p></>}</div>
           {done && missingSizes > 0 && <p role="status" className="mb-3 text-xs text-warning">{missingSizes.toLocaleString('fa-IR')} ردیف بدون سایز معتبر</p>}
           {error && <div className="error-message mt-3" role="alert">{error}</div>}
-          <p className="review-note">CSV رنگ ندارد؛ برای دیدن سایزهای خالی با رنگ زرد از فایل Excel استفاده کنید. اطلاعات استخراج‌شده را پیش از استفاده بررسی کنید.</p>
+          <p className="review-note">در پیش‌نمایش، سایزهای خالی با رنگ زرد مشخص شده‌اند. اطلاعات استخراج‌شده را پیش از استفاده بررسی کنید.</p>
         </aside>
       </div>
       {rows.length > 0 && <section className="results"><div className="section-heading"><h2>پیش‌نمایش اطلاعات</h2><span>{rows.length.toLocaleString('fa-IR')} ردیف</span></div><div className="table-scroll"><table><thead><tr>{parcelHeaders.map(header => <th key={header}>{header}</th>)}</tr></thead><tbody>{rows.map((row,index) => <tr key={index}>{parcelKeys.map(key => <td key={key} dir="auto" className={key === 'size' && !row.size ? 'bg-warning-soft text-warning' : undefined} title={key === 'size' && !row.size ? 'سایز معتبر ثبت نشده' : undefined}>{row[key] || '—'}</td>)}</tr>)}</tbody></table></div></section>}
