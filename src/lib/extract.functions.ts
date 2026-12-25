@@ -48,7 +48,7 @@ function geminiErrorMessage(payload: unknown): string {
 }
 
 function isHardGeminiQuotaError(message: string): boolean {
-  return /quota exceeded|billing|free.?tier.*limit|limit:  0|has been exhausted|exceeded your current quota/i.test(message);
+  return /quota exceeded|billing|free.?tier.*limit|limit:\s*0|has been exhausted|exceeded your current quota/i.test(message);
 }
 
 function retryAfterMs(response: Response | undefined): number | undefined {
