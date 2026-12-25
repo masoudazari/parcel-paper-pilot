@@ -277,7 +277,6 @@ export const testGroqVision = createServerFn({ method: 'POST' })
           ],
           temperature: 0,
           max_completion_tokens: 4096,
-          response_format: { type: 'json_object' },
         }),
         signal: AbortSignal.timeout(90_000),
       });
