@@ -68,17 +68,17 @@ function isRetryableNetworkError(error: unknown): boolean {
 
 // A small in-process queue prevents parallel PDF parts from hitting direct Gemini at once.
 // Lovable Gateway requests remain parallel and keep their existing priority.
-let directGeminiBusy = false;
-const directGeminiWaiters: Array<() => void> = [];
+let directGeminiQueue: Promise<void> = Promise.resolve();
 
 async function withDirectGeminiQueue<T>(work: () => Promise<T>): Promise<T> {
-  if (directGeminiBusy) await new Promise<void>(resolve => directGeminiWaiters.push(resolve));
-  directGeminiBusy = true;
+  const previous = directGeminiQueue;
+  let release!: () => void;
+  directGeminiQueue = new Promise<void>(resolve => { release = resolve; });
+  await previous;
   try {
     return await work();
   } finally {
-    directGeminiBusy = false;
-    directGeminiWaiters.shift()?.();
+    release();
   }
 }
 
@@ -104,8 +104,9 @@ async function extractWithGemini(data: ExtractionData): Promise<string> {
   const startedAt = Date.now();
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    let response: Response;
     try {
-      const response = await fetch(
+      response = await fetch(
         'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
         {
           method: 'POST',
@@ -121,19 +122,24 @@ async function extractWithGemini(data: ExtractionData): Promise<string> {
       lastResponse = response;
       lastPayload = await response.json().catch(() => ({}));
       lastNetworkError = undefined;
-
-      if (response.ok) {
-        console.info(`Direct Gemini succeeded in ${Date.now() - startedAt}ms (attempt ${attempt + 1}).`);
-        return parseGeminiText(lastPayload);
-      }
-
-      const message = geminiErrorMessage(lastPayload);
-      const hardQuota = response.status === 429 && isHardGeminiQuotaError(message);
-      const transientStatus = [408, 429, 500, 502, 503, 504].includes(response.status);
-      if (!transientStatus || hardQuota || attempt === maxRetries) break;
     } catch (error) {
       lastNetworkError = error;
+      lastResponse = undefined;
       if (!isRetryableNetworkError(error) || attempt === maxRetries) break;
+    }
+
+    if (lastResponse?.ok) {
+      console.info(`Direct Gemini succeeded in ${Date.now() - startedAt}ms (attempt ${attempt + 1}).`);
+      return parseGeminiText(lastPayload);
+    }
+
+    if (lastResponse) {
+      const message = geminiErrorMessage(lastPayload);
+      const hardQuota = lastResponse.status === 429 && isHardGeminiQuotaError(message);
+      const transientStatus = [408, 429, 500, 502, 503, 504].includes(lastResponse.status);
+      if (!transientStatus || hardQuota || attempt === maxRetries) break;
+    } else if (!lastNetworkError || !isRetryableNetworkError(lastNetworkError) || attempt === maxRetries) {
+      break;
     }
 
     const serverDelay = retryAfterMs(lastResponse);
