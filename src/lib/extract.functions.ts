@@ -234,3 +234,87 @@ export const extractParcels = createServerFn({ method: 'POST' })
 // Reserved for a future, explicitly approved change. These providers are not called.
 void OPENAI_ENABLED;
 void CLAUDE_ENABLED;
+
+
+/**
+ * Standalone Groq vision test. This function is intentionally separate from
+ * extractParcels so it never changes the production extraction/provider flow.
+ */
+export const testGroqVision = createServerFn({ method: 'POST' })
+  .inputValidator((input: unknown) => z.object({
+    imageDataUrl: z.string().min(1).max(19_000_000),
+  }).parse(input))
+  .handler(async ({ data }) => {
+    const startedAt = Date.now();
+    const apiKey = process.env.GROQ_API_KEY;
+    if (!apiKey) {
+      return { result: '', error: 'کلید GROQ_API_KEY در Secrets سرور تنظیم نشده است.', durationMs: Date.now() - startedAt, model: 'qwen/qwen3.8-27b' };
+    }
+
+    const match = data.imageDataUrl.match(/^data:(image\\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) {
+      return { result: '', error: 'فقط تصویر JPEG، PNG یا WebP برای آزمایش پذیرفته می‌شود.', durationMs: Date.now() - startedAt, model: 'qwen/qwen3.8-27b' };
+    }
+
+    try {
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: 'qwen/qwen3.8-27b',
+          messages: [
+            { role: 'system', content: SYSTEM_PROMPT },
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: 'اطلاعات مرسوله‌های این تصویر را استخراج کن. فقط آرایه JSON معتبر برگردان.' },
+                { type: 'image_url', image_url: { url: data.imageDataUrl } },
+              ],
+            },
+          ],
+          temperature: 0,
+          max_completion_tokens: 4096,
+          response_format: { type: 'json_object' },
+        }),
+        signal: AbortSignal.timeout(90_000),
+      });
+
+      const payload = await response.json().catch(() => ({})) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        error?: { message?: string; type?: string; code?: string };
+      };
+      const durationMs = Date.now() - startedAt;
+      if (!response.ok) {
+        const detail = payload.error?.message || response.statusText || 'خطای نامشخص';
+        const friendly = response.status === 401
+          ? 'کلید Groq نامعتبر است (401).'
+          : response.status === 403
+            ? 'Groq دسترسی این کلید یا مدل را نپذیرفت (403 Forbidden).'
+            : response.status === 429
+              ? 'محدودیت سهمیه یا سرعت درخواست Groq (429).'
+              : `خطای Groq با کد ${response.status}.`;
+        console.error('Groq vision test failed:', response.status, detail);
+        return { result: '', error: `${friendly} جزئیات: ${detail}`, durationMs, model: 'qwen/qwen3.8-27b' };
+      }
+
+      const result = payload.choices?.[0]?.message?.content?.trim() ?? '';
+      if (!result) {
+        return { result: '', error: 'Groq پاسخ متنی قابل‌استفاده‌ای برنگرداند.', durationMs, model: 'qwen/qwen3.8-27b' };
+      }
+      return { result, error: '', durationMs, model: 'qwen/qwen3.8-27b' };
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'خطای ناشناخته';
+      console.error('Groq vision test request failed:', detail);
+      return {
+        result: '',
+        error: error instanceof Error && error.name === 'TimeoutError'
+          ? 'پاسخ Groq در مهلت ۹۰ ثانیه دریافت نشد.'
+          : `ارتباط با Groq برقرار نشد: ${detail}`,
+        durationMs: Date.now() - startedAt,
+        model: 'qwen/qwen3.8-27b',
+      };
+    }
+  });
