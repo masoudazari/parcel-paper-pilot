@@ -197,8 +197,13 @@ function Index() {
           <Button className="process-button" size="lg" disabled={busy || intake.pending || intake.failed} onClick={process}>{busy || intake.pending ? <LoaderCircle className="spin"/> : <Sparkles/>}{busy ? 'در حال استخراج…' : intake.pending ? 'در حال کاهش حجم عکس‌ها…' : 'استخراج و ساخت CSV'}{!busy && <ArrowLeft className="button-arrow"/>}</Button>
           {busy && <div className="processing-status" role="status"><span className="status-dot"/>{status}</div>}
           {error && <div className="error-message" role="alert">{error}</div>}
-          <div className="mt-8 grid grid-cols-[0.8fr_1.2fr] gap-2">
+          <div className="mt-8 grid grid-cols-[1.5fr_0.8fr] gap-2">
             <Button type="button" variant="default" size="lg" className="download-button min-w-0 px-2" disabled={busy || !done} onClick={() => {
+              setError('');
+              try { const file = makeCsvFile(); download(file, file.name); }
+              catch (failure) { setError(failure instanceof Error ? failure.message : 'ساخت فایل برای دانلود ناموفق بود.'); }
+            }}><ArrowDownToLine/> دانلود CSV</Button>
+            <Button type="button" variant="outline" size="lg" className="download-button min-w-0 px-2" disabled={busy || !done} onClick={() => {
               setError('');
               try {
                 const file = makeCsvFile();
@@ -207,11 +212,6 @@ function Index() {
                 setError('');
               } catch (failure) { setError(failure instanceof Error ? failure.message : 'ساخت فایل برای اشتراک‌گذاری ناموفق بود.'); }
             }}><Share2/> شیر CSV</Button>
-            <Button type="button" variant="outline" size="lg" className="download-button min-w-0 px-2" disabled={busy || !done} onClick={() => {
-              setError('');
-              try { const file = makeCsvFile(); download(file, file.name); }
-              catch (failure) { setError(failure instanceof Error ? failure.message : 'ساخت فایل برای دانلود ناموفق بود.'); }
-            }}><ArrowDownToLine/> دانلود CSV</Button>
           </div>
           {pendingShare && <div className="mt-2 rounded-lg border p-3 text-sm leading-7" role="status">
             <strong>فایل دانلود شد.</strong>
