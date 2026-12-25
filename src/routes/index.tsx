@@ -4,7 +4,7 @@ import { Fragment, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowLeft, Check, CheckCheck, Camera, FileText, ImagePlus, LoaderCircle, Package, Plus, Share2, ShieldCheck, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { extractParcels } from '@/lib/extract.functions';
+import { extractParcels, testGroqVision } from '@/lib/extract.functions';
 import { applyOrderedParcelCorrections, buildCsv, normalizeParcel, parcelHeaders, parcelKeys, splitParcelCorrectionNotes, type Parcel } from '@/lib/parcels';
 import { checkText, selectInput, MAX_TEXT_CHARS } from '@/lib/input-contract';
 import { processPdfs } from '@/lib/process-inputs';
@@ -43,7 +43,7 @@ function Index() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [pendingShare, setPendingShare] = useState(false);
+  const [pendingShare, setPendingShare] = useState(false);\n  const [groqFile, setGroqFile] = useState<File | null>(null);\n  const [groqBusy, setGroqBusy] = useState(false);\n  const [groqTest, setGroqTest] = useState<{ result: string; error: string; durationMs: number; model: string } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [text, setText] = useState('');
   const processing = useRef(false);
@@ -52,8 +52,36 @@ function Index() {
   const pdfInput = useRef<HTMLInputElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
-  const extract = useServerFn(extractParcels);
+  const extract = useServerFn(extractParcels);\n  const testGroq = useServerFn(testGroqVision);
   const missingSizes = rows.filter(row => !row.size).length;
+  async function runGroqTest() {
+    if (!groqFile || groqBusy) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(groqFile.type)) {
+      setGroqTest({ result: '', error: 'فقط تصویر JPEG، PNG یا WebP پذیرفته می‌شود.', durationMs: 0, model: 'qwen/qwen3.8-27b' });
+      return;
+    }
+    if (groqFile.size > 14 * 1024 * 1024) {
+      setGroqTest({ result: '', error: 'حجم عکس باید حداکثر ۱۴ مگابایت باشد.', durationMs: 0, model: 'qwen/qwen3.8-27b' });
+      return;
+    }
+    setGroqBusy(true);
+    setGroqTest(null);
+    try {
+      const imageDataUrl = await asDataUrl(groqFile);
+      const result = await testGroq({ data: { imageDataUrl } });
+      setGroqTest(result);
+    } catch (failure) {
+      setGroqTest({
+        result: '',
+        error: failure instanceof Error ? failure.message : 'آزمایش Groq ناموفق بود.',
+        durationMs: 0,
+        model: 'qwen/qwen3.8-27b',
+      });
+    } finally {
+      setGroqBusy(false);
+    }
+  }
+
   const makeCsvFile = () => {
     const stamp = new Date().toISOString().slice(0, 10);
     return new File([buildCsv(rows)], `parcels-${stamp}.csv`, { type: 'text/csv;charset=utf-8' });
@@ -131,6 +159,33 @@ function Index() {
           <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={event => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }}/>
           <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={event => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }}/>
           <p className="photo-note"><ImagePlus size={14}/> کاهش حجم روی دستگاه · تقسیم خودکار · حفظ ترتیب انتخاب</p>
+          <section className="mt-6 rounded-xl border p-4 space-y-3" aria-labelledby="groq-test-title">
+            <div>
+              <h3 id="groq-test-title" className="font-semibold">آزمایش مستقل Groq</h3>
+              <p className="mt-1 text-xs leading-6 text-muted-foreground">یک عکس برچسب پستی انتخاب کنید تا با همان دستور استخراج Gemini و مدل بینایی Qwen در Groq آزمایش شود. این آزمایش روی مسیر اصلی استخراج اثری ندارد.</p>
+            </div>
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              aria-label="انتخاب عکس برای آزمایش Groq"
+              onChange={event => { setGroqFile(event.target.files?.[0] ?? null); setGroqTest(null); event.target.value = ''; }}
+              disabled={groqBusy}
+              className="block w-full text-sm file:ml-3 file:rounded-md file:border file:px-3 file:py-2 file:text-sm"
+            />
+            {groqFile && <p className="text-xs text-muted-foreground" dir="auto">{groqFile.name} · {(groqFile.size / 1024 / 1024).toFixed(2)} MB</p>}
+            <Button type="button" variant="outline" onClick={runGroqTest} disabled={!groqFile || groqBusy}>
+              {groqBusy ? <><LoaderCircle className="spin"/> در حال آزمایش Groq…</> : 'ارسال عکس به Groq'}
+            </Button>
+            {groqTest && <div className="rounded-lg bg-muted/50 p-3 space-y-2" aria-live="polite">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span dir="ltr">{groqTest.model}</span>
+                <span>{(groqTest.durationMs / 1000).toFixed(1)} ثانیه</span>
+              </div>
+              {groqTest.error
+                ? <p className="text-sm text-destructive leading-6">{groqTest.error}</p>
+                : <pre dir="ltr" className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs leading-6">{groqTest.result}</pre>}
+            </div>}
+          </section>
           <label className="consent"><input type="checkbox" checked={preserveDetails} disabled={busy} onChange={event => { setPreserveDetails(event.target.checked); resetOutput(); }}/><span>حفظ جزئیات نوشته‌های ریز و دست‌نویس (حجم بیشتر)</span></label>
           {intake.items.length > 0 && <div className="file-list"><div className="file-list-heading"><span>{intake.items.length.toLocaleString('fa-IR')} فایل انتخاب‌شده</span><Button variant="ghost" size="sm" disabled={busy} onClick={() => { intake.clear(); resetOutput(); }}><Trash2 size={14}/> پاک‌کردن</Button></div>{intake.items.map(item => <div className="file-row" key={item.id}><span className="file-type">{item.file.type.startsWith('image/') || isHeic(item.file) ? <ImagePlus size={19}/> : <FileText size={19}/>}</span><div><strong dir="auto">{item.file.name}</strong><span dir="ltr" className="text-xs">{item.status === 'ready' ? `${formatSize(item.file.size)} ← ${formatSize(item.outputs.reduce((sum, file) => sum + file.size, 0))}` : item.status === 'error' ? item.error : formatSize(item.file.size)}</span>{item.status === 'working' && <div className="mt-1 h-1 w-full overflow-hidden rounded bg-muted" role="progressbar" aria-label={`کاهش حجم ${item.file.name}`} aria-valuenow={item.progress} aria-valuemin={0} aria-valuemax={100}><div className="h-1 rounded bg-primary transition-all" style={{ width: `${item.progress}%` }}/></div>}</div><Button variant="ghost" size="icon" aria-label={`حذف ${item.file.name}`} disabled={busy} onClick={() => { intake.remove(item.id); resetOutput(); }}><X/></Button></div>)}</div>}
           <div className="mt-5 space-y-2">
