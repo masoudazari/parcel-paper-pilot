@@ -43,6 +43,45 @@ function parseGeminiText(payload: unknown): string {
   return text;
 }
 
+function geminiErrorMessage(payload: unknown): string {
+  return (payload as { error?: { message?: string } })?.error?.message ?? '';
+}
+
+function isHardGeminiQuotaError(message: string): boolean {
+  return /quota exceeded|billing|free.?tier.*limit|limit:  0|has been exhausted|exceeded your current quota/i.test(message);
+}
+
+function retryAfterMs(response: Response | undefined): number | undefined {
+  const value = response?.headers.get('retry-after');
+  if (!value) return undefined;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, 30_000);
+  const date = Date.parse(value);
+  return Number.isNaN(date) ? undefined : Math.min(Math.max(date - Date.now(), 0), 30_000);
+}
+
+function isRetryableNetworkError(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  if (error instanceof Error) return error.name === 'TimeoutError' || error.name === 'AbortError';
+  return false;
+}
+
+// A small in-process queue prevents parallel PDF parts from hitting direct Gemini at once.
+// Lovable Gateway requests remain parallel and keep their existing priority.
+let directGeminiBusy = false;
+const directGeminiWaiters: Array<() => void> = [];
+
+async function withDirectGeminiQueue<T>(work: () => Promise<T>): Promise<T> {
+  if (directGeminiBusy) await new Promise<void>(resolve => directGeminiWaiters.push(resolve));
+  directGeminiBusy = true;
+  try {
+    return await work();
+  } finally {
+    directGeminiBusy = false;
+    directGeminiWaiters.shift()?.();
+  }
+}
+
 async function extractWithGemini(data: ExtractionData): Promise<string> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error('اعتبار Lovable تمام شده و کلید مستقیم Gemini هم تنظیم نشده است. در تنظیمات Secrets پروژه، GEMINI_API_KEY را اضافه کنید.');
@@ -55,44 +94,78 @@ async function extractWithGemini(data: ExtractionData): Promise<string> {
       },
     });
   }
-  // Retry temporary Gemini 503 capacity outages up to two times (three attempts total).
-  const retryDelaysMs = [1000, 2000];
-  let response: Response;
-  let payload: unknown;
-  for (let attempt = 0; ; attempt++) {
-    response = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-          contents: [{ role: 'user', parts }],
-          generationConfig: { temperature: 0, responseMimeType: 'application/json' },
-        }),
-        signal: AbortSignal.timeout(120_000),
-      },
-    );
-    payload = await response.json().catch(() => ({}));
-    if (response.status !== 503 || attempt >= retryDelaysMs.length) break;
-    console.warn(`Gemini returned 503; retrying attempt ${attempt + 2}/3.`);
-    await new Promise(resolve => setTimeout(resolve, retryDelaysMs[attempt]));
+
+  // Retry transient overload, server, timeout and network errors twice at most.
+  // A hard quota/billing 429 is permanent and must not be retried.
+  const maxRetries = 2;
+  let lastResponse: Response | undefined;
+  let lastPayload: unknown;
+  let lastNetworkError: unknown;
+  const startedAt = Date.now();
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const response = await fetch(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+            contents: [{ role: 'user', parts }],
+            generationConfig: { temperature: 0, responseMimeType: 'application/json' },
+          }),
+          signal: AbortSignal.timeout(120_000),
+        },
+      );
+      lastResponse = response;
+      lastPayload = await response.json().catch(() => ({}));
+      lastNetworkError = undefined;
+
+      if (response.ok) {
+        console.info(`Direct Gemini succeeded in ${Date.now() - startedAt}ms (attempt ${attempt + 1}).`);
+        return parseGeminiText(lastPayload);
+      }
+
+      const message = geminiErrorMessage(lastPayload);
+      const hardQuota = response.status === 429 && isHardGeminiQuotaError(message);
+      const transientStatus = [408, 429, 500, 502, 503, 504].includes(response.status);
+      if (!transientStatus || hardQuota || attempt === maxRetries) break;
+    } catch (error) {
+      lastNetworkError = error;
+      if (!isRetryableNetworkError(error) || attempt === maxRetries) break;
+    }
+
+    const serverDelay = retryAfterMs(lastResponse);
+    const exponentialDelay = Math.min(1500 * (2 ** attempt), 8000);
+    const jitter = Math.floor(Math.random() * 500);
+    const delay = serverDelay ?? exponentialDelay + jitter;
+    console.warn(`Direct Gemini transient failure; retrying attempt ${attempt + 2}/3 after ${delay}ms.`);
+    await new Promise(resolve => setTimeout(resolve, delay));
   }
-  if (!response.ok) {
-    const message = (payload as { error?: { message?: string } })?.error?.message;
-    if (response.status === 429) {
-      throw new Error(`محدودیت درخواست یا سهمیه Gemini (429): ${message ?? 'سهمیه یا سرعت مجاز درخواست‌ها کافی نیست.'}`);
-    }
-    if (response.status === 503) {
-      throw new Error(`سرویس Gemini پس از ۳ تلاش همچنان در دسترس نبود (503): ${message ?? 'ظرفیت موقت سرویس تکمیل است. کمی بعد دوباره تلاش کنید.'}`);
-    }
-    if (response.status === 400) throw new Error(`Gemini فایل یا درخواست را نپذیرفت: ${message ?? 'درخواست نامعتبر'}`);
-    if (response.status === 401 || response.status === 403) {
-      throw new Error('کلید GEMINI_API_KEY معتبر نیست یا دسترسی API برای آن فعال نشده است.');
-    }
-    throw new Error(`خطای سرویس مستقیم Gemini (${response.status}): ${message ?? 'پاسخی دریافت نشد'}`);
+
+  console.warn(`Direct Gemini failed after ${Date.now() - startedAt}ms.`);
+  if (lastNetworkError) {
+    const detail = lastNetworkError instanceof Error ? lastNetworkError.message : 'خطای شبکه';
+    throw new Error(`ارتباط مستقیم با Gemini برقرار نشد یا زمان پاسخ تمام شد. پس از ۳ تلاش ناموفق: ${detail}`);
   }
-  return parseGeminiText(payload);
+
+  const message = geminiErrorMessage(lastPayload);
+  const status = lastResponse?.status ?? 0;
+  if (status === 429) {
+    if (isHardGeminiQuotaError(message)) {
+      throw new Error(`سهمیه یا اعتبار Gemini تمام شده است (429). تلاش مجدد خودکار انجام نشد. جزئیات: ${message || 'سهمیه پروژه کافی نیست.'}`);
+    }
+    throw new Error(`Gemini موقتاً درخواست‌ها را محدود کرده است (429). پس از ۳ تلاش همچنان پاسخ نداد. جزئیات: ${message || 'محدودیت سرعت درخواست‌ها.'}`);
+  }
+  if (status === 503) {
+    throw new Error(`سرویس Gemini پس از ۳ تلاش همچنان در دسترس نبود (503): ${message || 'ظرفیت موقت سرویس تکمیل است. کمی بعد دوباره تلاش کنید.'}`);
+  }
+  if (status === 400) throw new Error(`Gemini فایل یا درخواست را نپذیرفت: ${message || 'درخواست نامعتبر'}`);
+  if (status === 401 || status === 403) {
+    throw new Error('کلید GEMINI_API_KEY معتبر نیست یا دسترسی API برای آن فعال نشده است.');
+  }
+  throw new Error(`خطای سرویس مستقیم Gemini (${status}): ${message || 'پاسخی دریافت نشد'}`);
 }
 
 export const extractParcels = createServerFn({ method: 'POST' })
@@ -137,7 +210,7 @@ export const extractParcels = createServerFn({ method: 'POST' })
       }
 
       // Priority 2: Gemini direct API, billed only to the user's own Google AI Studio account.
-      const output = await extractWithGemini(data);
+      const output = await withDirectGeminiQueue(() => extractWithGemini(data));
       return { rows: parseParcels(output), error: null };
     } catch (error) {
       console.error('Parcel extraction failed', error);
