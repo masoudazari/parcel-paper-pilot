@@ -7,7 +7,7 @@ import { z } from 'zod';
 type Extract = (input: ExtractionInput) => Promise<{ rows: Parcel[]; error: string | null }>;
 
 // Two parts are sent at the same time; rows are joined in the original part order.
-const PARALLEL_PARTS = 2;
+const PARALLEL_PARTS = 1;
 
 export async function processPdfs(
   pdfs: File[], extract: Extract, encode: (file: File) => Promise<string>, status: (message: string) => void, notes?: string,
