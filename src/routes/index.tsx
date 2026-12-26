@@ -43,7 +43,10 @@ function Index() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [pendingShare, setPendingShare] = useState(false);\n  const [groqFile, setGroqFile] = useState<File | null>(null);\n  const [groqBusy, setGroqBusy] = useState(false);\n  const [groqTest, setGroqTest] = useState<{ result: string; error: string; durationMs: number; model: string } | null>(null);
+  const [pendingShare, setPendingShare] = useState(false);
+  const [groqFile, setGroqFile] = useState<File | null>(null);
+  const [groqBusy, setGroqBusy] = useState(false);
+  const [groqTest, setGroqTest] = useState<{ result: string; error: string; durationMs: number; model: string } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [text, setText] = useState('');
   const processing = useRef(false);
@@ -52,7 +55,8 @@ function Index() {
   const pdfInput = useRef<HTMLInputElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
-  const extract = useServerFn(extractParcels);\n  const testGroq = useServerFn(testGroqVision);
+  const extract = useServerFn(extractParcels);
+  const testGroq = useServerFn(testGroqVision);
   const missingSizes = rows.filter(row => !row.size).length;
   async function runGroqTest() {
     if (!groqFile || groqBusy) return;
