@@ -5,7 +5,7 @@ import { ArrowDownToLine, ArrowLeft, Check, CheckCheck, Camera, FileText, ImageP
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { extractParcels, testGroqVision } from '@/lib/extract.functions';
-import { applyOrderedParcelCorrections, buildCsv, normalizeParcel, parcelHeaders, parcelKeys, splitParcelCorrectionNotes, type Parcel } from '@/lib/parcels';
+import { applyOrderedParcelCorrections, buildCsv, normalizeParcel, parseParcels, parcelHeaders, parcelKeys, splitParcelCorrectionNotes, type Parcel } from '@/lib/parcels';
 import { checkText, selectInput, MAX_TEXT_CHARS } from '@/lib/input-contract';
 import { processPdfs } from '@/lib/process-inputs';
 import { useIntake } from '@/lib/use-intake';
@@ -74,6 +74,12 @@ function Index() {
       const imageDataUrl = await asDataUrl(groqFile);
       const result = await testGroq({ data: { imageDataUrl } });
       setGroqTest(result);
+      if (!result.error) {
+        const extractedRows = parseParcels(result.result);
+        setRows(extractedRows);
+        setDone(true);
+        setError('');
+      }
     } catch (failure) {
       setGroqTest({
         result: '',
@@ -187,7 +193,7 @@ function Index() {
               </div>
               {groqTest.error
                 ? <p className="text-sm text-destructive leading-6">{groqTest.error}</p>
-                : <pre dir="ltr" className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs leading-6">{groqTest.result}</pre>}
+                : <p className="text-sm leading-6 text-green-700">{rows.length.toLocaleString('fa-IR')} مرسوله استخراج شد. فایل CSV در بخش «خروجی شما» آمادهٔ دانلود است.</p>}
             </div>}
           </section>
           <label className="consent"><input type="checkbox" checked={preserveDetails} disabled={busy} onChange={event => { setPreserveDetails(event.target.checked); resetOutput(); }}/><span>حفظ جزئیات نوشته‌های ریز و دست‌نویس (حجم بیشتر)</span></label>
