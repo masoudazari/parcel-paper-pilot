@@ -65,6 +65,9 @@ function Index() {
     setGroqBusy(true);
     setGroqTest(null);
     setGroqProgress('در حال آماده‌سازی عکس‌ها…');
+    setDone(false);
+    setRows([]);
+    setError('');
     const startedAt = Date.now();
     try {
       const images: File[] = [];
