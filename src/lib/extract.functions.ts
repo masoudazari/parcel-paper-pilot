@@ -241,45 +241,72 @@ export const testGroqVision = createServerFn({ method: 'POST' })
     }
 
     try {
-      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: 'qwen/qwen3.8-27b',
-          messages: [
-            { role: 'system', content: SYSTEM_PROMPT },
-            {
-              role: 'user',
-              content: [
-                { type: 'text', text: 'اطلاعات مرسوله‌های این تصویر را استخراج کن. فقط آرایه JSON معتبر برگردان.' },
-                { type: 'image_url', image_url: { url: data.imageDataUrl } },
-              ],
-            },
-          ],
-          temperature: 0,
-          max_completion_tokens: 4096,
-        }),
-        signal: AbortSignal.timeout(90_000),
+      const requestBody = JSON.stringify({
+        model: 'qwen/qwen3.8-27b',
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'اطلاعات مرسوله‌های این تصویر را استخراج کن. فقط آرایه JSON معتبر برگردان.' },
+              { type: 'image_url', image_url: { url: data.imageDataUrl } },
+            ],
+          },
+        ],
+        temperature: 0,
+        max_completion_tokens: 4096,
       });
 
-      const payload = await response.json().catch(() => ({})) as {
+      let response: Response | undefined;
+      let payload: {
         choices?: Array<{ message?: { content?: string } }>;
         error?: { message?: string; type?: string; code?: string };
-      };
+      } = {};
+
+      // Groq's free on-demand tier can temporarily reject images when the
+      // organization reaches its input-tokens-per-minute limit. Honor the
+      // retry delay returned by Groq instead of failing the whole PDF batch.
+      for (let attempt = 0; attempt <= 4; attempt++) {
+        response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: requestBody,
+          signal: AbortSignal.timeout(90_000),
+        });
+
+        payload = await response.json().catch(() => ({})) as typeof payload;
+        if (response.status !== 429 || attempt === 4) break;
+
+        const detail = payload.error?.message ?? '';
+        const bodyWait = detail.match(/try again in\\s+([0-9.]+)s/i);
+        const headerWait = Number(response.headers.get('retry-after'));
+        const waitSeconds = Number.isFinite(headerWait) && headerWait > 0
+          ? headerWait
+          : bodyWait ? Number(bodyWait[1]) : 0;
+
+        // Do not blindly retry hard quota/billing errors that have no reset time.
+        if (!waitSeconds || !/rate limit|tokens per minute|too many requests/i.test(detail)) break;
+
+        const delayMs = Math.min(60_000, Math.ceil(waitSeconds * 1000) + 1200);
+        console.info(`Groq rate limit reached; retrying image after ${delayMs}ms (attempt ${attempt + 2}/5).`);
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
+
       const durationMs = Date.now() - startedAt;
-      if (!response.ok) {
-        const detail = payload.error?.message || response.statusText || 'خطای نامشخص';
-        const friendly = response.status === 401
+      if (!response?.ok) {
+        const detail = payload.error?.message || response?.statusText || 'خطای نامشخص';
+        const status = response?.status ?? 0;
+        const friendly = status === 401
           ? 'کلید Groq نامعتبر است (401).'
-          : response.status === 403
+          : status === 403
             ? 'Groq دسترسی این کلید یا مدل را نپذیرفت (403 Forbidden).'
-            : response.status === 429
-              ? 'محدودیت سهمیه یا سرعت درخواست Groq (429).'
-              : `خطای Groq با کد ${response.status}.`;
-        console.error('Groq vision test failed:', response.status, detail);
+            : status === 429
+              ? 'محدودیت سهمیه یا سرعت درخواست Groq (429). پس از چند تلاش خودکار هنوز ظرفیت کافی آزاد نشده است.'
+              : `خطای Groq با کد ${status}.`;
+        console.error('Groq vision test failed:', status, detail);
         return { result: '', error: `${friendly} جزئیات: ${detail}`, durationMs, model: 'qwen/qwen3.8-27b' };
       }
 
