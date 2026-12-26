@@ -281,7 +281,7 @@ export const testGroqVision = createServerFn({ method: 'POST' })
         if (response.status !== 429 || attempt === 4) break;
 
         const detail = payload.error?.message ?? '';
-        const bodyWait = detail.match(/try again in\\s+([0-9.]+)s/i);
+        const bodyWait = detail.match(/try again in\s+([0-9.]+)s/i);
         const headerWait = Number(response.headers.get('retry-after'));
         const waitSeconds = Number.isFinite(headerWait) && headerWait > 0
           ? headerWait
