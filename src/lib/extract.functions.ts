@@ -66,22 +66,6 @@ function isRetryableNetworkError(error: unknown): boolean {
   return false;
 }
 
-// A small in-process queue prevents parallel PDF parts from hitting direct Gemini at once.
-// Lovable Gateway requests remain parallel and keep their existing priority.
-let directGeminiQueue: Promise<void> = Promise.resolve();
-
-async function withDirectGeminiQueue<T>(work: () => Promise<T>): Promise<T> {
-  const previous = directGeminiQueue;
-  let release!: () => void;
-  directGeminiQueue = new Promise<void>(resolve => { release = resolve; });
-  await previous;
-  try {
-    return await work();
-  } finally {
-    release();
-  }
-}
-
 async function extractWithGemini(data: ExtractionData): Promise<string> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error('اعتبار Lovable تمام شده و کلید مستقیم Gemini هم تنظیم نشده است. در تنظیمات Secrets پروژه، GEMINI_API_KEY را اضافه کنید.');
@@ -216,7 +200,7 @@ export const extractParcels = createServerFn({ method: 'POST' })
       }
 
       // Priority 2: Gemini direct API, billed only to the user's own Google AI Studio account.
-      const output = await withDirectGeminiQueue(() => extractWithGemini(data));
+      const output = await extractWithGemini(data);
       return { rows: parseParcels(output), error: null };
     } catch (error) {
       console.error('Parcel extraction failed', error);
