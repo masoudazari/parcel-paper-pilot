@@ -9,7 +9,8 @@ import { applyOrderedParcelCorrections, buildCsv, normalizeParcel, parseParcels,
 import { checkText, selectInput, MAX_TEXT_CHARS } from '@/lib/input-contract';
 import { processPdfs } from '@/lib/process-inputs';
 import { useIntake } from '@/lib/use-intake';
-import { formatSize, isHeic } from '@/lib/compress-client';
+import { compressPhoto, formatSize, isHeic } from '@/lib/compress-client';
+import { pdfToJpegs } from '@/lib/pdf-to-images';
 
 export const Route = createFileRoute('/')({
   head: () => ({ meta: [
@@ -44,8 +45,9 @@ function Index() {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [pendingShare, setPendingShare] = useState(false);
-  const [groqFile, setGroqFile] = useState<File | null>(null);
+  const [groqFiles, setGroqFiles] = useState<File[]>([]);
   const [groqBusy, setGroqBusy] = useState(false);
+  const [groqProgress, setGroqProgress] = useState('');
   const [groqTest, setGroqTest] = useState<{ result: string; error: string; durationMs: number; model: string } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [text, setText] = useState('');
@@ -59,34 +61,48 @@ function Index() {
   const testGroq = useServerFn(testGroqVision);
   const missingSizes = rows.filter(row => !row.size).length;
   async function runGroqTest() {
-    if (!groqFile || groqBusy) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(groqFile.type)) {
-      setGroqTest({ result: '', error: 'فقط تصویر JPEG، PNG یا WebP پذیرفته می‌شود.', durationMs: 0, model: 'qwen/qwen3.8-27b' });
-      return;
-    }
-    if (groqFile.size > 14 * 1024 * 1024) {
-      setGroqTest({ result: '', error: 'حجم عکس باید حداکثر ۱۴ مگابایت باشد.', durationMs: 0, model: 'qwen/qwen3.8-27b' });
-      return;
-    }
+    if (!groqFiles.length || groqBusy) return;
     setGroqBusy(true);
     setGroqTest(null);
+    setGroqProgress('در حال آماده‌سازی عکس‌ها…');
+    const startedAt = Date.now();
     try {
-      const imageDataUrl = await asDataUrl(groqFile);
-      const result = await testGroq({ data: { imageDataUrl } });
-      setGroqTest(result);
-      if (!result.error) {
-        const extractedRows = parseParcels(result.result);
-        setRows(extractedRows);
-        setDone(true);
-        setError('');
+      const images: File[] = [];
+      for (const file of groqFiles) {
+        if (file.type === 'application/pdf') {
+          const pages = await pdfToJpegs(file, { preserveDetails });
+          images.push(...pages);
+        } else if (file.type.startsWith('image/') || isHeic(file)) {
+          images.push(await compressPhoto(file, { preserveDetails }));
+        } else {
+          throw new Error(`فرمت «${file.name}» برای Groq پشتیبانی نمی‌شود.`);
+        }
       }
+      if (!images.length) throw new Error('هیچ عکس یا صفحه‌ای برای ارسال آماده نشد.');
+      const extractedRows: Parcel[] = [];
+      let totalDuration = 0;
+      for (const [index, image] of images.entries()) {
+        setGroqProgress(`در حال ارسال تصویر ${(index + 1).toLocaleString('fa-IR')} از ${images.length.toLocaleString('fa-IR')} به Groq…`);
+        const imageDataUrl = await asDataUrl(image);
+        const result = await testGroq({ data: { imageDataUrl } });
+        totalDuration += result.durationMs;
+        if (result.error) throw new Error(`تصویر ${index + 1} از ${images.length} (${image.name}): ${result.error}`);
+        extractedRows.push(...parseParcels(result.result));
+      }
+      if (!extractedRows.length) throw new Error('Groq اطلاعات مرسوله‌ای از فایل‌های انتخاب‌شده استخراج نکرد.');
+      setRows(extractedRows);
+      setDone(true);
+      setError('');
+      setGroqTest({ result: '', error: '', durationMs: totalDuration || Date.now() - startedAt, model: 'qwen/qwen3.8-27b' });
+      setGroqProgress('');
     } catch (failure) {
       setGroqTest({
         result: '',
         error: failure instanceof Error ? failure.message : 'آزمایش Groq ناموفق بود.',
-        durationMs: 0,
+        durationMs: Date.now() - startedAt,
         model: 'qwen/qwen3.8-27b',
       });
+      setGroqProgress('');
     } finally {
       setGroqBusy(false);
     }
@@ -172,20 +188,25 @@ function Index() {
           <section className="mt-6 rounded-xl border p-4 space-y-3" aria-labelledby="groq-test-title">
             <div>
               <h3 id="groq-test-title" className="font-semibold">آزمایش مستقل Groq</h3>
-              <p className="mt-1 text-xs leading-6 text-muted-foreground">یک عکس برچسب پستی انتخاب کنید تا با همان دستور استخراج Gemini و مدل بینایی Qwen در Groq آزمایش شود. این آزمایش روی مسیر اصلی استخراج اثری ندارد.</p>
+              <p className="mt-1 text-xs leading-6 text-muted-foreground">چند عکس یا فایل PDF انتخاب کنید. صفحات PDF روی دستگاه به عکس تبدیل می‌شوند و تصاویر به‌ترتیب و جداگانه با همان دستور استخراج Gemini برای مدل بینایی Qwen در Groq فرستاده می‌شوند. این آزمایش روی مسیر اصلی استخراج اثری ندارد.</p>
             </div>
             <input
               type="file"
-              accept="image/jpeg,image/png,image/webp"
-              aria-label="انتخاب عکس برای آزمایش Groq"
-              onChange={event => { setGroqFile(event.target.files?.[0] ?? null); setGroqTest(null); event.target.value = ''; }}
+              accept="application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
+              multiple
+              aria-label="انتخاب چند عکس یا PDF برای آزمایش Groq"
+              onChange={event => { setGroqFiles(Array.from(event.target.files ?? [])); setGroqTest(null); setGroqProgress(''); event.target.value = ''; }}
               disabled={groqBusy}
               className="block w-full text-sm file:ml-3 file:rounded-md file:border file:px-3 file:py-2 file:text-sm"
             />
-            {groqFile && <p className="text-xs text-muted-foreground" dir="auto">{groqFile.name} · {(groqFile.size / 1024 / 1024).toFixed(2)} MB</p>}
-            <Button type="button" variant="outline" onClick={runGroqTest} disabled={!groqFile || groqBusy}>
-              {groqBusy ? <><LoaderCircle className="spin"/> در حال آزمایش Groq…</> : 'ارسال عکس به Groq'}
+            {groqFiles.length > 0 && <div className="space-y-1">
+              <p className="text-xs text-muted-foreground">{groqFiles.length.toLocaleString('fa-IR')} فایل انتخاب شده</p>
+              {groqFiles.map((file, index) => <p key={index} className="text-xs text-muted-foreground" dir="auto">{file.name} · {(file.size / 1024 / 1024).toFixed(2)} MB</p>)}
+            </div>}
+            <Button type="button" variant="outline" onClick={runGroqTest} disabled={!groqFiles.length || groqBusy}>
+              {groqBusy ? <><LoaderCircle className="spin"/> در حال آزمایش Groq…</> : 'ارسال فایل‌ها به Groq'}
             </Button>
+            {groqProgress && <p className="text-xs leading-6 text-muted-foreground" role="status">{groqProgress}</p>}
             {groqTest && <div className="rounded-lg bg-muted/50 p-3 space-y-2" aria-live="polite">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span dir="ltr">{groqTest.model}</span>
