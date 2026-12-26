@@ -235,7 +235,7 @@ export const testGroqVision = createServerFn({ method: 'POST' })
       return { result: '', error: 'کلید GROQ_API_KEY در Secrets سرور تنظیم نشده است.', durationMs: Date.now() - startedAt, model: 'qwen/qwen3.8-27b' };
     }
 
-    const match = data.imageDataUrl.match(/^data:(image\\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+    const match = data.imageDataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
     if (!match) {
       return { result: '', error: 'فقط تصویر JPEG، PNG یا WebP برای آزمایش پذیرفته می‌شود.', durationMs: Date.now() - startedAt, model: 'qwen/qwen3.8-27b' };
     }
